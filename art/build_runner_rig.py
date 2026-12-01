@@ -490,7 +490,7 @@ for material in materials:
 for track in rig.animation_data.nla_tracks:
     track.mute = False
 bpy.ops.export_scene.gltf(
-    filepath=str(ROOT / "public/assets/motion-rush-runner.glb"),
+    filepath=str(ROOT / "src/assets/motion-rush-runner.glb"),
     export_format="GLB", export_animation_mode="NLA_TRACKS", export_frame_range=False,
     export_animations=True, export_skins=True, export_normals=True, export_texcoords=False,
     export_optimize_animation_size=True, export_lights=False, export_cameras=False,

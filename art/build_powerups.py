@@ -213,7 +213,7 @@ for obj in list(scene.objects):
     bpy.ops.object.convert(target="MESH")
     bpy.context.object.select_set(False)
 bpy.ops.export_scene.gltf(
-    filepath=str(ROOT / "public/assets/motion-rush-equipment.glb"),
+    filepath=str(ROOT / "src/assets/motion-rush-equipment.glb"),
     export_format="GLB", export_apply=True, export_materials="EXPORT", export_extras=True,
     export_texcoords=False, export_normals=True, export_cameras=False, export_lights=False,
 )

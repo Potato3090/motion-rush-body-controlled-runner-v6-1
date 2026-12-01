@@ -1,4 +1,10 @@
 import * as THREE from 'three'
+import cityModelUrl from '../assets/motion-rush-transit.glb?url'
+import runnerModelUrl from '../assets/motion-rush-runner.glb?url'
+import equipmentModelUrl from '../assets/motion-rush-equipment.glb?url'
+import surfaceTextureUrl from '../assets/transit-surface.png?url'
+import skyTextureUrl from '../assets/transit-sky.png?url'
+import reflectionTextureUrl from '../assets/transit-reflection.png?url'
 import { setStreamBand } from './worldPresentation'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
@@ -143,15 +149,14 @@ export class TransitModels {
 let library: Promise<TransitModels> | undefined
 
 export function loadTransitModels() {
-  const folder = `${import.meta.env.BASE_URL}assets/`
   const textures = new THREE.TextureLoader()
   library ??= Promise.all([
-    new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(`${folder}motion-rush-transit.glb`),
-    new GLTFLoader().loadAsync(`${folder}motion-rush-runner.glb`),
-    new GLTFLoader().loadAsync(`${folder}motion-rush-equipment.glb`),
-    textures.loadAsync(`${folder}transit-surface.png`),
-    textures.loadAsync(`${folder}transit-sky.png`),
-    textures.loadAsync(`${folder}transit-reflection.png`),
+    new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(cityModelUrl),
+    new GLTFLoader().loadAsync(runnerModelUrl),
+    new GLTFLoader().loadAsync(equipmentModelUrl),
+    textures.loadAsync(surfaceTextureUrl),
+    textures.loadAsync(skyTextureUrl),
+    textures.loadAsync(reflectionTextureUrl),
   ]).then(([{ scene }, runner, equipment, surfaceAtlas, sky, reflection]) => {
     surfaceAtlas.anisotropy = 4
     for (const texture of [sky, reflection]) {

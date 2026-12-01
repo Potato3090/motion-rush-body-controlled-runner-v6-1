@@ -6,7 +6,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSET = ROOT / 'public' / 'assets' / 'motion-rush-transit.glb'
+ASSET = ROOT / 'src' / 'assets' / 'motion-rush-transit.glb'
 
 
 def rewrite_glb(source, target, update):

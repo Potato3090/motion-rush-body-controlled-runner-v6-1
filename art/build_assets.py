@@ -1526,12 +1526,12 @@ def write_texture(name, filename, width, height, pixels):
     image = bpy.data.images.new(name, width=width, height=height)
     image.colorspace_settings.name = 'Non-Color'
     image.pixels.foreach_set(pixels)
-    image.filepath_raw = str(ROOT/'public'/'assets'/filename)
+    image.filepath_raw = str(ROOT/'src'/'assets'/filename)
     image.file_format = 'PNG'
     image.save()
     image.pack()
     image.use_fake_user = True
-    image.filepath_raw = '//../public/assets/'+filename
+    image.filepath_raw = '//../src/assets/'+filename
     return image
 
 
@@ -1789,7 +1789,7 @@ for tree, shader in blender_materials:
 for name in assets:
     bpy.data.objects[name].location = (0,0,0)
 bpy.context.view_layer.update()
-glb = ROOT/'public'/'assets'/'motion-rush-transit.glb'
+glb = ROOT/'src'/'assets'/'motion-rush-transit.glb'
 bpy.ops.export_scene.gltf(
     filepath=str(glb),
     export_format='GLB', export_apply=True, export_materials='EXPORT', export_extras=True,

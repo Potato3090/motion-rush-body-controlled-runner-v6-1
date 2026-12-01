@@ -966,12 +966,14 @@ button:disabled { cursor: wait; opacity: .72; }
   color: #fff3da;
 }
 
-.game-loading button {
+.game-loading button,
+.game-loading a {
   padding: .6rem 1rem;
   border: 1px solid currentColor;
   border-radius: .45rem;
   color: inherit;
   background: #2a6877;
+  text-decoration: none;
 }
 
 .run-modifiers {

@@ -20,7 +20,7 @@ assert.equal(getJumpShadowHeightRatio(-0.5), 0)
 assert.equal(getJumpShadowHeightRatio(Number.NaN), 0)
 assert.equal(getJumpShadowHeightRatio(4), 1)
 
-const asset = await readFile(new URL('../public/assets/motion-rush-runner.glb', import.meta.url))
+const asset = await readFile(new URL('../src/assets/motion-rush-runner.glb', import.meta.url))
 const model = await new GLTFLoader().parseAsync(Uint8Array.from(asset).buffer, '')
 const skins = []
 model.scene.traverse((node) => {
