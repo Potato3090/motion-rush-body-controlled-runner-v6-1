@@ -45,6 +45,7 @@ blue = material('Petrol enamel', '2A6877', .48, .24)
 lightblue = material('Sea-glass enamel', '63969E', .52, .16)
 glass = material('Smoked laminated glass', '213C4A', .26, .24)
 glint = material('Glazing reflections', '809E9D', .28, .18)
+curtain = material('Window with linen blinds', 'B59B72', .65, .04, .08)
 orange = material('Signal vermilion', 'EB623B', .55, .1)
 amber = material('Tactile ochre', 'EFAD47', .62, .08)
 lamp = material('Warm signal lens', 'FFF0BA', .28, .15, .55)
@@ -404,7 +405,8 @@ for band in ('near','near-shell','mid','far'):
                     z = (bay-(count-1)/2)*(topd/(count+.27))
                     width=topd/(count+.27)*.73
                     box((face+sign*.018,floor,z),(.066,row_h+.18,width+.08),iron,.019,'Recess frame')
-                    box((face+sign*.057,floor,z),(.028,row_h,width),glint if (idx+row+bay)%7 == 0 else glass,.01,'Window inset')
+                    finish = [glass, glass, glass, glass, curtain, glass, glint][(idx*3+row*2+bay*5)%7]
+                    box((face+sign*.057,floor,z),(.028,row_h,width),finish,.01,'Window inset')
                     box((face+sign*.08,floor-row_h*.25,z),(.045,.044,width),steel,name='Mullion')
                 box((face+sign*.074,floor-row_h*.62,0),(.17,.088,topd*.95),concrete,.01,'Deep sill')
             if band in ('near','near-shell'):
@@ -575,6 +577,9 @@ canvas = material('Weatherproof ochre canvas', 'D99D46', .89)
 linen = material('Cream awning textile', 'F3E2BB', .94)
 celadon = material('Glazed ceramic sage', '628E7A', .48)
 brick = material('Fired rose clay', '9D594B', .88)
+brick_accents = [brick, material('Sienna brick', 'AC6754', .87),
+                 material('Red oxide brick', '955446', .89),
+                 material('Kiln-warm clay', 'B37662', .87)]
 paper = material('Warm illuminated poster', 'E3C895', .63, 0, .13)
 greenery = material('Young climbing foliage', '548A59', .87)
 trail = material('Repaired station paving', 'A5907F', .93)
@@ -597,10 +602,10 @@ def legend(body, point, size, mat):
     return piece(obj, mat, body)
 
 
-def awning(width, depth, y, z, color):
+def awning(width, depth, y, z, color, center=0):
     for i in range(7):
-        x0 = (i/7-.5)*width
-        x1 = ((i+1)/7-.5)*width
+        x0 = center + (i/7-.5)*width
+        x1 = center + ((i+1)/7-.5)*width
         cloth = color if i % 2 == 0 else linen
         polygon([(x0,y+.24,z),(x1,y+.24,z),(x1,y,z+depth),(x0,y,z+depth)],
                 .023,cloth,'Stitched canvas awning')
@@ -812,6 +817,196 @@ box((0,2.26,.84),(3.60,.07,.07),white,name='Distance shelter stripe')
 box((0,.83,-.63),(3.27,1.66,.08),iron,.017,'Distance support wall')
 for x in (-1.62,1.62):
     box((x,1.09,.61),(.12,2.19,.12),blue,.019,'Distance support post')
+
+def arch_face(cx, spring, base, z, radius, border, inner, steps=12):
+    """Segmented masonry arch with inset glazing in its actual opening."""
+    face = [(cx-radius, base, z), (cx+radius, base, z)]
+    face += [(cx+radius*cos(i*pi/steps), spring+radius*sin(i*pi/steps), z)
+             for i in range(steps+1)]
+    polygon(face, .031, inner, 'Arched window glazing')
+    for x in (cx-radius-.07,cx+radius+.07):
+        box((x,(spring+base)/2,z+.045),(.14,spring-base,.13),border,.012,'Ashlar jamb')
+    for i in range(steps):
+        a,b = i*pi/steps,(i+1)*pi/steps
+        outer = radius+.14
+        points = [(cx+radius*cos(a),spring+radius*sin(a),z+.035),
+                  (cx+outer*cos(a),spring+outer*sin(a),z+.035),
+                  (cx+outer*cos(b),spring+outer*sin(b),z+.035),
+                  (cx+radius*cos(b),spring+radius*sin(b),z+.035)]
+        polygon(points,.13,border,'Masonry voussoir')
+    box((cx,base-.043,z+.068),(2*radius+.39,.086,.25),border,.013,'Window sill')
+    box((cx,(spring+base)/2,z+.049),(.048,spring-base,.043),steel,name='Vertical sash')
+    box((cx,spring,z+.06),(2*radius,.045,.055),iron,name='Arched transom')
+
+
+def roof_pitch(width, low, rise, length, color, center=0, depth_center=0):
+    front, back = depth_center + length/2, depth_center - length/2
+    for side in (-1,1):
+        left,right = [0,side*width/2] if side > 0 else [side*width/2,0]
+        left, right = center + left, center + right
+        y0,y1 = (low+rise,low) if side > 0 else (low,low+rise)
+        polygon([(left,y0,back),(right,y1,back),(right,y1,front),(left,y0,front)],
+                -.065,color,'Standing seam roof weave')
+        for k in range(8):
+            z = depth_center + (k-3.5)*length/8
+            rod((center,low+rise+.035,z),(center+side*width/2,low+.028,z),
+                .023,iron,4,name='Hand folded roof seam')
+    for z in (back,front):
+        polygon([(center-width*.47,low,z),(center+width*.47,low,z),(center,low+rise,z)],
+                .035,color,'Triangular roof gable')
+    rod((center,low+rise+.04,back),(center,low+rise+.04,front),.052,steel,6,name='Ridge cap')
+
+
+for lod in ('detail','shell'):
+    begin(f'quay-hall-{lod}')
+    detailed = lod == 'detail'
+    box((0,3.8,0),(7.22,7.60,6.20),brick,.083,'Original station hall masonry')
+    box((0,.35,0),(7.35,.70,6.28),concrete,.052,'Exposed foundation course')
+    box((0,7.54,0),(7.42,.25,6.40),concrete,.045,'Deep stone cornice')
+    roof_pitch(7.52,7.66,1.42,6.51,blue)
+    box((-2.20,8.96,-1.62),(1.60,2.50,1.59),brick,.054,'Station clock tower')
+    box((-2.20,10.22,-1.62),(1.83,.24,1.81),concrete,.035,'Clock tower cornice')
+    for i in range(4):
+        a,b=i*pi/2,(i+1)*pi/2
+        shell = [( -2.20+.96*cos(a),10.32,-1.62+.96*sin(a)),
+                 ( -2.20+.96*cos(b),10.32,-1.62+.96*sin(b)),
+                 ( -2.20,11.35,-1.62)]
+        polygon(shell,.035,blue,'Copper tower roof')
+    rod((-2.20,11.18,-1.62),(-2.20,11.91,-1.62),.041,steel,6,name='Tower finial')
+    for sign in (-1,1):
+        z = sign*3.144
+        for x in (-2.46,0,2.46):
+            box((x,4.14,z),(.23,6.49,.18),concrete,.018,'Engaged pilaster')
+        for x in (-1.23,1.23):
+            if detailed and sign == 1:
+                arch_face(x,5.25,2.91,z+.054,.88,concrete,glass)
+            else:
+                box((x,4.30,z), (1.80,2.74,.073),glass,.024,'Tall concourse windows')
+        box((0,2.51,z),(7.18,.19,.28),concrete,.033,'Continuous stringcourse')
+        box((0,1.44,z),(3.48,2.40,.11),iron,.036,'Concourse entrance')
+        box((0,1.44,z+sign*.080),(3.14,2.22,.041),glint,.017,'Frosted entrance glazing')
+        for x in (-1.1,0,1.1):
+            box((x,1.38,z+sign*.113),(.074,2.20,.072),white,name='Concourse door mullion')
+    box((0,2.48,3.35),(3.63,.43,.134),blue,.064,'Historic station name fascia')
+    if detailed:
+        legend('NORTH QUAY',(0,2.47,3.424),.272,white)
+        rod((-2.20,9.32,-.79),(-2.20,9.32,-.74),.60,iron,20,name='Clock bezel')
+        rod((-2.20,9.32,-.73),(-2.20,9.32,-.70),.51,white,20,name='Clock enamel dial')
+        rod((-2.20,9.32,-.676),(-2.37,9.62,-.676),.018,iron,4,name='Clock minute hand')
+        rod((-2.20,9.32,-.674),(-1.91,9.43,-.674),.024,iron,4,name='Clock hour hand')
+        for i in range(12):
+            a = i*pi/6
+            rod((-2.20+.425*cos(a),9.32+.425*sin(a),-.685),
+                (-2.20+.478*cos(a),9.32+.478*sin(a),-.685),.014,iron,4,name='Clock index')
+        for x,y in [(-2.87,.78),(2.87,.78),(-2.87,2.63),(2.87,2.63)]:
+            box((x,y,3.21),(.25,.36,.176),iron,.048,'Concourse lantern')
+            box((x,y,3.306),(.16,.25,.041),lamp,.017,'Lantern amber glazing')
+        for x in (-3.05,3.05):
+            flower_box(x,3.62,celadon)
+        # Contrasting hand-set brick runs near the facade edges and arch heads.
+        masonry = Random(1092)
+        for course in range(24):
+            y = .73 + course*.273
+            for column in range(14):
+                x = (column-6.5)*.49 + ((course%2)*.24)
+                if abs(x) > 3.40 or abs(x) < .16:
+                    continue
+                x_window = abs(abs(x)-1.23)
+                in_arch = y >= 2.77 and x_window < 1.08 and (
+                    y < 5.25 or x_window*x_window+(y-5.25)**2 < 1.07**2
+                )
+                if in_arch or (abs(x) < 1.94 and y < 2.69):
+                    continue
+                tone = masonry.choices(brick_accents, weights=(62,19,14,5))[0]
+                box((x,y,3.108),(.439,.233,.018),tone,name='Relief brick')
+        for x in (-2.46,0,2.46):
+            box((x,6.70,3.292),(.38,.31,.10),concrete,.025,'Carved pilaster capital')
+            insignia(x,6.70,3.348,.13,blue)
+    for x in (-3.58,3.58):
+        for z in (-1.69,0,1.69):
+            box((x,4.45,z),(.09,3.21,.96),iron,.027,'Factory sash')
+            box((x,4.44,z),(.102,.062,.92),glint,name='End transom')
+
+
+for lod in ('detail','shell'):
+    begin(f'quay-terrace-{lod}')
+    detailed = lod == 'detail'
+    for i, facade in enumerate([stone[0], brick, lightblue]):
+        x = (i-1)*2.61
+        height = [7.28,8.25,7.68][i]
+        box((x,height/2,-.4),(2.62,height,4.10),facade,.06,'Harbour townhouse')
+        box((x,height+.042,-.4),(2.68,.17,4.19),concrete,.024,'Townhouse drip course')
+        roof_pitch(2.80,height+.125,1.02,4.22,iron if i!=1 else blue,center=x,depth_center=-.4)
+        box((x+.48,height+.99,-.92),(.42,1.01,.44),brick,.03,'Brick chimney stack')
+        box((x+.48,height+1.49,-.92),(.54,.13,.55),concrete,.028,'Stack cap')
+        for j in range(3):
+            y = 2.45+j*1.50
+            for b in (-.58,.58):
+                box((x+b,y,1.68),(.73,1.16,.11),white,.037 if detailed else 0,'Painted sash frame')
+                finish = [glass, glint, glass, curtain, glass][(j*2+i+(b>0))%5]
+                box((x+b,y,1.75),(.57,1.02,.04),finish,name='Sash glass')
+                if detailed:
+                    box((x+b,y-.08,1.78),(.58,.061,.045),iron,name='Sash meeting rail')
+                    box((x+b,y-.59,1.82),(.85,.123,.27),concrete,.017,'Townhouse projecting sill')
+        box((x-.51,.88,1.69),(.78,1.76,.11),iron,.026,'Townhouse entrance')
+        box((x+.55,1.04,1.70),(.93,1.20,.10),blue,.027,'Corner shop display')
+        box((x+.55,1.08,1.76),(.73,.97,.033),glint,name='Display glazing')
+        if detailed:
+            awning(1.16,.49,1.66,1.79,canvas if i!=1 else blue,center=x+.55)
+            flower_box(x+.86,2.2,celadon,.56)
+            box((x-.51,1.42,1.767),(.41,.44,.038),glint,.013,'Door fanlight')
+            box((x-.17,.94,1.777),(.055,.108,.055),steel,.008,'Door latch')
+            if i==1:
+                for y in (4.11,5.60):
+                    box((x,y-.70,1.91),(1.86,.13,.38),iron,.019,'Juliet balcony base')
+                    box((x,y-.40,2.10),(1.92,.13,.065),blue,.012,'Balcony handrail')
+                    for bx in (-.8,-.4,0,.4,.8):
+                        box((x+bx,y-.52,2.10),(.034,.32,.052),iron,name='Balcony picket')
+
+
+begin('quay-rooftop')
+for x in (-.68,.68):
+    box((x,.36,0),(.15,.72,.16),iron,.026,'Rooftop tank legs')
+    box((x,.06,0),(.26,.12,.31),concrete,.016,'Tank footing')
+rod((0,.70,0),(0,2.18,0),.88,lightblue,12,name='Water tower vessel')
+rod((0,2.17,0),(0,2.68,0),.92,blue,12,tip=.12,name='Standing seam tank cap')
+for y in (.80,1.23,1.91):
+    rod((0,y-.039,0),(0,y+.039,0),.908,iron,12,name='Water tank hoop')
+for x in (-.19,.19):
+    rod((x,.17,.89),(x,2.12,.89),.029,steel,5,name='Tank access ladder rail')
+for i in range(7):
+    y=.32+i*.24
+    rod((-.19,y,.89),(.19,y,.89),.023,steel,5,name='Tank ladder rung')
+
+begin('quay-yard-arcade')
+box((0,.24,-.05),(6.22,.48,.56),concrete,.049,'Yard boundary plinth')
+for x in (-2.55,-.85,.85,2.55):
+    box((x,1.31,-.03),(.36,2.62,.49),brick,.027,'Reused brick yard pier')
+    box((x,2.65,-.03),(.51,.13,.61),concrete,.029,'Pillar coping cap')
+    box((x,.68,-.03),(.45,.14,.56),concrete,.023,'Pillar base beam')
+for x in (-1.71,0,1.71):
+    box((x,.96,.04),(1.21,.68,.16),blue,.009,'Decorative iron yard gate')
+    for post in (-.43,-.21,0,.21,.43):
+        box((x+post,1.47,.05),(.043,.99,.078),iron,name='Iron yard gate bar')
+    box((x,1.92,.05),(1.24,.090,.089),iron,.009,'Yard gate header')
+    flower_box(x,.43,celadon,.65)
+
+begin('track-shoulder-services')
+for side in (-1,1):
+    for x in (5.16,5.27):
+        rod((side*x,-.041,-9),(side*x,-.041,9),.041,iron,4,name='Square cable conduit')
+    for z in (-6.10,.08,6.11):
+        box((side*5.22,-.019,z),(.39,.085,.67),concrete,.013,'Cable culvert footing')
+        box((side*5.22,.034,z),(.37,.042,.61),iron,.009,'Inspection cover')
+        for d in (-.22,-.11,0,.11,.22):
+            box((side*5.22,.058,z+d),(.29,.012,.022),steel,name='Cover grip tread')
+    for z in (-3.21,4.23):
+        box((side*5.48,.021,z),(.28,.11,.41),joint,.017,'Relay mounting pad')
+        box((side*5.48,.159,z),(.22,.217,.34),blue,.025,'Shoulder relay switch box')
+        box((side*5.48,.175,z+.174),(.14,.071,.013),amber,.009,'Reflective maintenance label')
+    for z in (-8.74,-.45,8.52):
+        box((side*5.71,.045,z),(.18,.16,.29),iron,.02,'Edge locator shoe')
+        box((side*5.71,.132,z),(.15,.021,.24),white,.008,'Positive track-edge marker')
 
 begin('cloud')
 orb((0,0,0),(1,.78,.92),white,2,'Atmospheric lobe')

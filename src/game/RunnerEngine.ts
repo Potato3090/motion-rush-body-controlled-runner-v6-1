@@ -1781,7 +1781,8 @@ export class RunnerEngine {
     this.trackInstances = track
     if (!mode) {
       this.detailedTrackInstances = this.createTransitInstances(
-        [{ asset: 'station-floor' }, { asset: 'station-tactile' }, { asset: 'catenary' }, ...bed, ...sleepers, ...rails],
+        [{ asset: 'station-floor' }, { asset: 'station-tactile' }, { asset: 'track-shoulder-services' },
+          { asset: 'catenary' }, ...bed, ...sleepers, ...rails],
         TRACK_SEGMENTS,
         'stage-13r-track-foreground',
       )
@@ -2047,12 +2048,45 @@ export class RunnerEngine {
       group.add(mesh)
     }
     const casts = initialZ > LIGHTING_SHADOWS.sceneryCasterNearZ && initialZ < LIGHTING_SHADOWS.sceneryCasterFarZ
-    const buildingPosition: [number, number, number] = [buildingSide * (12.8 + (index % 3) * 1.05), ground, 0]
+    const landmark = index % 8 === 1 ? 'quay-hall'
+      : index % 4 === 3 ? 'quay-terrace' : undefined
+    const buildingPosition: [number, number, number] = [
+      buildingSide * (landmark ? 12.7 : 12.8 + (index % 3) * 1.05), ground, 0,
+    ]
+    const buildingYaw = landmark ? -buildingSide * Math.PI / 3.2 : 0
+    const facade: TransitPlacement[] = [{
+      asset: landmark ? `${landmark}-detail` : `building-near-${building}`,
+      position: buildingPosition,
+      yaw: buildingYaw,
+    }]
+    const shell: TransitPlacement[] = [{
+      asset: landmark ? `${landmark}-shell` : `building-near-shell-${building}`,
+      position: buildingPosition,
+      yaw: buildingYaw,
+    }]
+    if (landmark === 'quay-hall') {
+      const yard: TransitPlacement = {
+        asset: 'quay-yard-arcade',
+        position: [buildingSide * 14.7, ground, 6.05],
+        yaw: -buildingSide * Math.PI / 3.2,
+      }
+      facade.push(yard)
+      shell.push(yard)
+    }
+    if (!landmark && (building === 'stepped-block' || building === 'podium-block')) {
+      const roofHeight = building === 'stepped-block' ? 14.2 : 11.6
+      const waterTower: TransitPlacement = {
+        asset: 'quay-rooftop',
+        position: [buildingPosition[0] - buildingSide * 1.25, ground + roofHeight + 0.13, 1.24],
+      }
+      facade.push(waterTower)
+      shell.push(waterTower)
+    }
     add(`stage-12-near-scenery-${index}`, [...placements, ...streetClusters], initialZ > -72, casts)
     if (distantCanopy) add('station-canopy-silhouette', [distantCanopy], initialZ <= -72)
     if (index % 3 !== 2 && !hasBridge) add('station-infill', [infill], initialZ > -124, casts)
-    add('station-building-detail', [{ asset: `building-near-${building}`, position: buildingPosition }], initialZ > -63, casts)
-    add('station-building-shell', [{ asset: `building-near-shell-${building}`, position: buildingPosition }], initialZ <= -63)
+    add('station-building-detail', facade, initialZ > -63, casts)
+    add('station-building-shell', shell, initialZ <= -63)
     const treeNear = initialZ >= READABILITY_PLACEMENT.vegetationFullDetailNearZ
     if (hasTree) {
       const position: [number, number, number] = [planting.side * 9.2, ground, planting.treeZ]
