@@ -56,12 +56,12 @@ function flatten(root: THREE.Object3D) {
     const { color, metalness, roughness, emissiveIntensity, emissive } = node.material
     const rgb = new Uint8Array(position.count * 3)
     const pbr = new Uint8Array(position.count * 4)
-    const surfaceTiles = new Uint8Array(position.count)
+    const surfaceTiles = new Uint8Array(position.count * 2)
     const surfaceTile = node.material.userData.surfaceTile
     if (!Number.isInteger(surfaceTile) || surfaceTile < 0 || surfaceTile > 7) {
       throw new Error(`Invalid or missing surface tile for Blender material '${node.material.name}'`)
     }
-    surfaceTiles.fill(surfaceTile)
+    const detailStrength = node.material.userData.surfaceDetailStrength ?? 1
     const colorBytes = [color.r, color.g, color.b].map((value) => Math.round(value * 255))
     const materialBytes = [
       Math.round(roughness * 255),
@@ -70,12 +70,14 @@ function flatten(root: THREE.Object3D) {
       emissive.getHex() ? Math.round(Math.min(1, emissiveIntensity) * 255) : 0,
     ]
     for (let vertex = 0; vertex < position.count; vertex += 1) {
+      surfaceTiles[vertex * 2] = surfaceTile
+      surfaceTiles[vertex * 2 + 1] = Math.round(detailStrength * 255)
       rgb.set(colorBytes, vertex * 3)
       pbr.set(materialBytes, vertex * 4)
     }
     geometry.setAttribute('color', new THREE.Uint8BufferAttribute(rgb, 3, true))
     geometry.setAttribute(MATERIAL_RESPONSE_ATTRIBUTE, new THREE.Uint8BufferAttribute(pbr, 4, true))
-    geometry.setAttribute(SURFACE_TILE_ATTRIBUTE, new THREE.Uint8BufferAttribute(surfaceTiles, 1))
+    geometry.setAttribute(SURFACE_TILE_ATTRIBUTE, new THREE.Uint8BufferAttribute(surfaceTiles, 2))
     meshes.push(geometry)
   })
   const geometry = merge(meshes)

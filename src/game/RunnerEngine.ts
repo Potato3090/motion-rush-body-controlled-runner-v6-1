@@ -202,7 +202,7 @@ const CHASE_CAMERA = {
   groundHeight: 5.85,
   positionZ: 15.1,
   lookHeight: 1.02,
-  lookZ: -2.35,
+  lookZ: -5.70,
   surfaceHeightFactor: 1,
   surfaceLookFactor: 1,
   lateralPositionFactor: 0.72,
@@ -214,7 +214,7 @@ const RUNNER_POV_CAMERA = {
   eyeHeight: PLAYER_CHARACTER.visualFootOffset + PLAYER_CHARACTER.visualHeight * 0.88 + 1.00,
   crouchDrop: PLAYER_CHARACTER.crouchPelvisDrop * PLAYER_CHARACTER.visualScale + 0.24,
   positionZ: PLAYER_Z - 0.04,
-  lookDown: 5.30,
+  lookDown: 4.45,
   lookDistance: 21,
   followRate: 22,
 } as const
@@ -467,8 +467,8 @@ const WORLD_PALETTE = {
 // begins after six scenery segments, while the far edge sits just beyond the
 // far-city recycle boundary and comfortably inside the 500-unit camera plane.
 const ATMOSPHERE = {
-  fogNear: 43,
-  fogFar: 105,
+  fogNear: 50,
+  fogFar: 116,
 } as const
 
 const TRAIN_PALETTES = [
@@ -523,7 +523,7 @@ function createWorldSurfaceMaterial(atlas: THREE.Texture) {
   material.name = 'North Quay surface materials'
   const varyings = `
     varying vec4 vMaterialResponse;
-    varying float vSurfaceTile;
+    varying vec2 vSurfaceTile;
     varying vec3 vSurfacePoint;
     varying vec3 vSurfaceNormal;
   `
@@ -535,7 +535,7 @@ function createWorldSurfaceMaterial(atlas: THREE.Texture) {
         '#include <common>',
         `#include <common>
          attribute vec4 ${MATERIAL_RESPONSE_ATTRIBUTE};
-         attribute float ${SURFACE_TILE_ATTRIBUTE};
+         attribute vec2 ${SURFACE_TILE_ATTRIBUTE};
          ${varyings}`,
       )
       .replace(
@@ -569,7 +569,7 @@ function createWorldSurfaceMaterial(atlas: THREE.Texture) {
           : axis.x > axis.z ? vSurfacePoint.zy : vSurfacePoint.xy;
         // Eight 128 px tiles contain an 8 px repeating gutter at each edge.
         // Explicit gradients stay continuous across the UV wrap.
-        float tile = floor(vSurfaceTile + 0.5);
+        float tile = floor(vSurfaceTile.x + 0.5);
         vec2 tileOffset = vec2(mod(tile, 4.0), floor(tile * 0.25));
         vec2 atlasSize = vec2(512.0, 256.0);
         float tileFrequency = tile < 2.0 ? 1.15 : tile == 4.0 ? 2.3 : 1.65;
@@ -578,7 +578,7 @@ function createWorldSurfaceMaterial(atlas: THREE.Texture) {
         vec2 atlasUv = (tileOffset * 128.0 + 8.0) / atlasSize + fract(rawUv) * atlasScale;
         vec3 detail = textureGrad(surfaceAtlas, atlasUv,
           dFdx(rawUv) * atlasScale, dFdy(rawUv) * atlasScale).rgb;
-        float closeDetail = 1.0 - smoothstep(13.0, 60.0, vViewPosition.z);
+        float closeDetail = (1.0 - smoothstep(13.0, 60.0, vViewPosition.z)) * (vSurfaceTile.y / 255.0);
         float surfaceStrength = tile < 2.0 ? 0.72 : (tile == 7.0 ? 0.24 : 0.51);
         diffuseColor.rgb *= 1.0 + (detail.r - 0.5) * surfaceStrength * closeDetail;
         float surfaceLuminance = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
@@ -1130,8 +1130,8 @@ export class RunnerEngine {
       const row = Math.floor(index / 2)
       towers.push({
         asset: `building-far-${families[(index + row) % families.length]}`,
-        position: [side * (15.5 + row * 5.9), 0, -74 - row * 3.5],
-        scale: [1.21, 1.02 + (index % 3) * .095, 1.22],
+        position: [side * (18 + row * 6.3), 0, -91 - row * 3.85],
+        scale: [1.18, .83 + (index % 3) * .075, 1.22],
       })
     }
     const skyline = new THREE.Mesh(this.models.compose(towers), this.cityMaterial)
@@ -1998,11 +1998,11 @@ export class RunnerEngine {
       facade.push(waterTower)
       shell.push(waterTower)
     }
-    add(`stage-12-near-scenery-${index}`, [...placements, ...streetClusters], [45, 80, 1])
-    if (distantCanopy) add('station-canopy-silhouette', [distantCanopy], [45, 80, 2])
+    add(`stage-12-near-scenery-${index}`, [...placements, ...streetClusters], [57, 86, 1])
+    if (distantCanopy) add('station-canopy-silhouette', [distantCanopy], [57, 86, 2])
     if (index % 3 !== 2 && !hasBridge) add('station-infill', [infill], [82, 110, 1])
-    add('station-building-detail', facade, [36, 67, 1])
-    add('station-building-shell', shell, [36, 67, 2])
+    add('station-building-detail', facade, [70, 100, 1])
+    add('station-building-shell', shell, [70, 100, 2])
     if (hasTree) {
       const position: [number, number, number] = [planting.side * 9.2, ground, planting.treeZ]
       add(`stage-17-tree-full-${index}`, [{ asset: `tree-${index % 3}-near`, position }], [33, 61, 1])
@@ -2059,10 +2059,10 @@ export class RunnerEngine {
     const torso = pivot(pelvis, 'torso', 0, 0.18)
     this.playerParts.pelvis = pelvis
     this.playerParts.torso = torso
-    this.playerParts.head = pivot(torso, 'head', 0, 1.53)
+    this.playerParts.head = pivot(torso, 'head', 0, 1.465)
     for (const side of [-1, 1] as const) {
-      const shoulder = pivot(torso, 'shoulder', side * 0.72, 1.15)
-      shoulder.rotation.z = side * -0.12
+      const shoulder = pivot(torso, 'shoulder', side * 0.606, 1.105)
+      shoulder.rotation.z = side * -0.084
       const elbow = pivot(shoulder, 'elbow', 0, -0.76)
       const hip = pivot(pelvis, 'hip', side * 0.31, 0)
       const knee = pivot(hip, 'knee', 0, -0.8)

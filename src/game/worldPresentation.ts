@@ -1,9 +1,9 @@
 import * as THREE from 'three'
 
 export const STREAM_ATTRIBUTE = 'streamBand'
-export const HORIZON_LIMIT = 115
-const BEND_START = 11
-const BEND_STRENGTH = 0.0040
+export const HORIZON_LIMIT = 130
+const BEND_START = 15
+const BEND_STRENGTH = 0.00165
 export type StreamBand = readonly [near: number, far: number, kind: 1 | 2]
 
 export function setStreamBand(geometry: THREE.BufferGeometry, band?: StreamBand) {

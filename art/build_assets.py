@@ -694,7 +694,7 @@ courier_shadow = material('Courier stretch side panels', '224650', .86)
 courier_trim = material('Courier reflective orange tape', 'F49B48', .55, .18, .035)
 courier_lining = material('Courier collar lining', 'D5DDD3', .81)
 courier_webbing = material('Courier pack webbing', '3A4852', .91)
-visor = material('Courier cap twill', '253744', .82)
+hair_sheen = material('Dark auburn hair strand highlights', '493337', .71)
 
 
 def garment(name, rings, mat, sides=14):
@@ -732,10 +732,12 @@ garment('Flat woven waistband',[(.197,0,.002,.404,.252),(.282,0,.002,.389,.24)],
 begin('avatar-torso')
 garment('Tailored quarter-zip running shell',[
     (.00,0,.01,.379,.251),(.17,0,.018,.408,.263),(.41,0,.002,.449,.271),
-    (.72,0,-.015,.523,.317),(1.04,0,-.025,.584,.304),(1.22,0,-.02,.534,.257),
-    (1.36,0,-.01,.320,.211),(1.44,0,-.013,.216,.188)],courier)
-garment('Folded stand collar',[(1.36,0,-.014,.263,.206),(1.49,0,-.024,.209,.174)],
-    courier_shadow)
+    (.72,0,-.015,.523,.309),(1.02,0,-.019,.601,.290),(1.143,0,-.016,.650,.278),
+    (1.236,0,-.014,.590,.253),(1.318,0,-.014,.425,.222),
+    (1.397,0,-.017,.280,.190),(1.450,0,-.018,.217,.177)],courier)
+garment('Turned fabric collar with low front opening',[
+    (1.376,0,-.012,.269,.211),(1.446,0,.002,.233,.192),
+    (1.505,0,.016,.202,.171)],courier_shadow,18)
 for side in (-1,1):
     points=[(side*.366,.20,.129),(side*.414,.42,.158),(side*.497,.71,.181),
             (side*.521,.99,.157)]
@@ -752,7 +754,10 @@ insignia(0,.84,.467,.186,courier_trim)
 rod((-.18,.54,.442),(.18,.54,.442),.033,courier_trim,5,name='Lower visibility strip')
 
 begin('avatar-head')
-garment('Neck aligned to running collar',[(-.188,0,0,.154,.135),(.174,0,-.004,.151,.137)],skin)
+garment('Short neck with a sculpted trapezius',[
+    (-.091,0,.009,.207,.173),(-.035,0,.007,.180,.155),
+    (.047,0,-.002,.155,.143),(.145,0,-.018,.165,.141),
+    (.191,0,-.036,.186,.158)],skin,20)
 garment('Sculpted jaw, cheek and forehead profile',[
     (.103,0,-.065,.105,.133),(.17,0,-.070,.202,.176),(.30,0,-.051,.289,.227),
     (.45,0,-.021,.319,.276),(.61,0,-.018,.312,.269),(.73,0,-.01,.266,.232),
@@ -764,20 +769,75 @@ for side in (-1,1):
     rod((side*.065,.537,-.272),(side*.174,.543,-.258),.015,hair,5,name='Brow')
 orb((0,.396,-.287),(.057,.071,.050),skin,2,'Nasal bridge')
 rod((-.062,.274,-.273),(.055,.269,-.273),.009,hair,6,name='Mouth seam')
-garment('Low-profile cap crown',[
-    (.61,0,.008,.328,.290),(.67,0,.018,.333,.292),(.768,0,.026,.29,.267),
-    (.824,0,.023,.228,.201),(.848,0,.024,.094,.1)],visor,18)
-garment('Cargo cap lower rim',[(.605,0,.007,.329,.285),(.645,0,.007,.335,.288)],courier_shadow,18)
-polygon([(-.222,.634,.210),(.220,.634,.210),(.235,.607,.392),(.128,.595,.472),
-         (-.112,.595,.479),(-.23,.608,.400)],.025,visor,'Swept rear peak')
-box((0,.689,.292),(.159,.066,.028),courier_trim,.012,'Rear cap adjustment tab')
+def sculpt_courier_hair():
+    rows, sides = 8, 28
+    shell = [(0.007,.864,.008)]
+    for row in range(1,rows+1):
+        for i in range(sides):
+            a = i*2*pi/sides
+            # The front stops above the forehead and the back wraps into the nape.
+            cut = 1.565-.282*cos(a)+.027*sin(a)*cos(a)
+            theta = row*cut/rows
+            sweep = .012*sin(a*5+theta*1.6)+.006*sin(a*9+theta*5)
+            x = .016*sin(theta)**2 + (.354+sweep*.75)*sin(theta)*sin(a)
+            y = .538+(.325+sweep)*cos(theta)
+            z = .014-(.325+sweep*.70)*sin(theta)*cos(a)
+            shell.append((x,y,z))
+    faces = [(0,1+i,1+(i+1)%sides) for i in range(sides)]
+    for row in range(rows-1):
+        for i in range(sides):
+            a = 1+row*sides+i
+            b = 1+row*sides+(i+1)%sides
+            faces.append((a,a+sides,b+sides,b))
+    # Close the edge into the scalp so the nape reads as a cut, not a helmet rim.
+    faces.append(tuple(reversed(range(1+(rows-1)*sides,len(shell)))))
+    mesh = bpy.data.meshes.new('Tapered swept-back hair')
+    mesh.from_pydata([coords(point) for point in shell],[],faces)
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bmesh.ops.recalc_face_normals(bm,faces=bm.faces)
+    bm.to_mesh(mesh)
+    bm.free()
+    for poly in mesh.polygons:
+        poly.use_smooth = True
+    piece(bpy.data.objects.new('Tapered swept-back hair',mesh),hair,'Tapered swept-back hair')
+
+    # Offset, overlapping sculpted locks follow a diagonal part across the crown.
+    for i in range(7):
+        x = -.239 + i*.072
+        rise = .038*sin(i*.67)
+        side_weight = abs(i-2.85)/3.2
+        path = [
+            (x,.697+rise*.23,-.223+side_weight*.045),
+            (x+.019,.776+rise*.24,-.219+side_weight*.042),
+            (x+.059,.837-side_weight*.053+rise,-.132),
+            (x+.086,.865-side_weight*.109,.005),
+            (x+.076,.817-side_weight*.090,.141),
+            (x+.039,.725-side_weight*.07,.237),
+        ]
+        tapered_bough(path,[.022,.050,.050,.046,.034,.014],
+            hair_sheen if i in (0,2,5) else hair,'Swept crown lock',8)
+
+    for i in range(5):
+        x = (i-2)*.103
+        taper = abs(i-2)*.013
+        tapered_bough(
+            [(x+.049,.774-taper,.209),(x+.028,.675-taper,.280),
+             (x+.004,.565-taper,.304-abs(x)*.20)],
+            [.036,.031,.011],hair_sheen if i==1 else hair,'Tapered nape ridge',7,
+        )
+
+
+sculpt_courier_hair()
+
 
 begin('avatar-shoulder')
 garment('Sleeve with shaped armhole and tapered elbow',[
-    (-.77,0,0,.132,.132),(-.55,0,.004,.161,.147),(-.30,0,.018,.190,.173),
-    (-.11,0,0,.202,.178),(.08,0,-.012,.154,.146)],courier)
+    (-.77,0,0,.132,.132),(-.55,0,.004,.156,.143),(-.32,0,.010,.177,.153),
+    (-.14,0,.004,.202,.174),(.028,0,-.002,.223,.201),
+    (.153,0,-.010,.187,.173),(.207,0,-.012,.108,.107)],courier,18)
 garment('Elastic elbow cuff',[(-.77,0,0,.138,.138),(-.711,0,0,.140,.136)],courier_shadow)
-box((0,-.25,.182),(.137,.051,.035),courier_trim,.012,'Upper sleeve visibility tab')
+box((0,-.25,.164),(.137,.051,.035),courier_trim,.012,'Upper sleeve visibility tab')
 
 begin('avatar-elbow')
 garment('Compression sleeve and articulated wrist',[
@@ -1437,6 +1497,17 @@ def dominant_surface_projection():
     return group
 
 
+def surface_detail_strength(name):
+    name = name.lower()
+    if 'skin' in name:
+        return .055
+    if 'hair' in name:
+        return .24
+    if name.startswith('courier') or 'indigo textile' in name:
+        return .38
+    return 1
+
+
 def attach_blender_materials(atlas):
     """Match the in-game appearance on Blender's editable material slots."""
     item_shaders = []
@@ -1448,6 +1519,8 @@ def attach_blender_materials(atlas):
         base = next(node for node in tree.nodes if node.type == 'BSDF_PRINCIPLED')
         index = SURFACE_TILES.index(surface_kind(mat.name))
         mat['surfaceTile'] = index
+        strength = surface_detail_strength(mat.name)
+        mat['surfaceDetailStrength'] = strength
         values = {key: base.inputs[key].default_value
                   for key in ('Roughness', 'Metallic')}
         rgb = tuple(base.inputs['Base Color'].default_value)
@@ -1481,7 +1554,7 @@ def attach_blender_materials(atlas):
         tree.links.new(material_detail.outputs['Color'], channels.inputs[0])
         tone = tree.nodes.new('ShaderNodeMath')
         tone.operation = 'MULTIPLY_ADD'
-        tone.inputs[1].default_value, tone.inputs[2].default_value = .64, .68
+        tone.inputs[1].default_value, tone.inputs[2].default_value = .64*strength, 1-.32*strength
         tree.links.new(channels.outputs['Red'], tone.inputs[0])
         color = tree.nodes.new('ShaderNodeMixRGB')
         color.blend_type = 'MULTIPLY'
@@ -1490,12 +1563,12 @@ def attach_blender_materials(atlas):
         tree.links.new(color.outputs[0], base.inputs['Base Color'])
         gloss = tree.nodes.new('ShaderNodeMath')
         gloss.operation = 'MULTIPLY_ADD'
-        gloss.inputs[1].default_value, gloss.inputs[2].default_value = .22, values['Roughness']-.11
+        gloss.inputs[1].default_value, gloss.inputs[2].default_value = .22*strength, values['Roughness']-.11*strength
         tree.links.new(channels.outputs['Green'], gloss.inputs[0])
         tree.links.new(gloss.outputs[0], base.inputs['Roughness'])
         if index != SURFACE_TILES.index('glass'):
             bump = tree.nodes.new('ShaderNodeBump')
-            bump.inputs['Strength'].default_value = .24
+            bump.inputs['Strength'].default_value = .24*strength
             bump.inputs['Distance'].default_value = .017
             tree.links.new(channels.outputs['Blue'], bump.inputs['Height'])
             tree.links.new(bump.outputs[0], base.inputs['Normal'])
@@ -1630,7 +1703,10 @@ bpy.ops.export_scene.gltf(
 # Write the atlas slots from the authored materials before packing the GLB.
 def set_surface_extras(document):
     for material in document['materials']:
-        material.setdefault('extras', {})['surfaceTile'] = SURFACE_TILES.index(surface_kind(material['name']))
+        name = material['name']
+        extras = material.setdefault('extras', {})
+        extras['surfaceTile'] = SURFACE_TILES.index(surface_kind(name))
+        extras['surfaceDetailStrength'] = surface_detail_strength(name)
 
 
 rewrite_glb(glb, glb, set_surface_extras)
