@@ -119,6 +119,16 @@ over a continuous base, with fog covering the distant recycle boundary. Blender
 track spans are sectioned along their length to follow the same curve as adjacent
 pieces.
 
-The music button controls the original North Quay loop independently from
+The music button controls the original North Quay Rush loop independently from
 gameplay cues. The preference is stored on the device. Music fades in during
 countdown and play and fades out while paused or at the end of a run.
+
+The forward pace eases from 15.25 to the 19 cruise target through a 7.5-second
+entry. Difficulty then builds by distance, in increments of one speed unit
+per 430 metres, with the original 35 ceiling. Track sections stay resident
+until their forward edge has passed behind the chase camera. Dressing fades by
+vertex depth, and a restart returns the track and city to their starting layout.
+
+The short coin cue ascends through a bounded pitch range for rapid pickups.
+Each collected coin schedules its own cue. The pitch resets after a gap or
+at the start of a new run.

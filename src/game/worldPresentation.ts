@@ -4,7 +4,7 @@ export const STREAM_ATTRIBUTE = 'streamBand'
 export const HORIZON_LIMIT = 130
 const BEND_START = 20
 const BEND_STRENGTH = 0.0010
-export type StreamBand = readonly [near: number, far: number, kind: 1 | 2]
+export type StreamBand = readonly [near: number, far: number, kind: 1 | 2 | 3]
 
 export function setStreamBand(geometry: THREE.BufferGeometry, band?: StreamBand) {
   const size = geometry.getAttribute('position').count
@@ -30,9 +30,9 @@ const drawVertex = `
   gl_Position = projectionMatrix * mvPosition;
 
 
-  float streamDepth = bendOriginZ - streamOrigin.z;
+  float streamDepth = bendOriginZ - (streamBand.z > 2.5 ? curvedWorld.z : streamOrigin.z);
   float streamBlend = smoothstep(streamBand.x, max(streamBand.x+1.0, streamBand.y), streamDepth);
-  streamWeight = streamBand.z < 0.5 ? 2.0 : streamBand.z < 1.5 ? 1.0-streamBlend : -1.0-streamBlend;
+  streamWeight = streamBand.z < 0.5 ? 2.0 : abs(streamBand.z - 2.0) < 0.5 ? -1.0-streamBlend : 1.0-streamBlend;
 `
 
 const fadeFragment = `

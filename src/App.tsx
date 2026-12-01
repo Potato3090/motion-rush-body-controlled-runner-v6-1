@@ -1,3 +1,4 @@
+import { ENTRY_SPEED, MAX_SPEED } from './game/runnerPace'
 import type { TransitModels } from './game/transitModels'
 import { TransitAudio, type Cue } from './game/transitAudio'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
@@ -44,7 +45,7 @@ import { loadHorizontalSensitivity, saveHorizontalSensitivity } from './game/set
 import type { ControlMode, GameSnapshot, GameStatus, RunnerAction, RunnerLane } from './game/types'
 import { usePoseControls } from './hooks/usePoseControls'
 
-const EMPTY_SNAPSHOT: GameSnapshot = { score: 0, coins: 0, distance: 0, speed: 19, multiplier: 1 }
+const EMPTY_SNAPSHOT: GameSnapshot = { score: 0, coins: 0, distance: 0, speed: ENTRY_SPEED, multiplier: 1 }
 
 interface InstallPromptEvent extends Event {
   prompt: () => Promise<void>
@@ -131,6 +132,7 @@ function App({ models }: { models: TransitModels }) {
     setSnapshot(EMPTY_SNAPSHOT)
     setCountdown(3)
     setStatus('countdown')
+    audio.resetCoinStreak()
     audio.warmUp()
     playCue('three')
   }, [audio, playCue])
@@ -204,7 +206,7 @@ function App({ models }: { models: TransitModels }) {
   const cameraDockMounted = controlMode === 'camera' || cameraIsOn
   const cameraDockVisible = isCameraDockVisible(status, controlMode, cameraIsOn, showBodyTracking)
   const effectiveCameraViewMode = resolveCameraViewMode(controlMode, cameraViewMode)
-  const speedPercent = Math.min(100, ((snapshot.speed - 19) / 16) * 100)
+  const speedPercent = Math.min(100, Math.max(0, (snapshot.speed - ENTRY_SPEED) / (MAX_SPEED - ENTRY_SPEED) * 100))
   const cameraButton = useMemo(() => {
     if (pose.status === 'off' || pose.status === 'error') return { label: 'Enable body camera', action: pose.enableCamera, icon: Camera }
     if (pose.status === 'requesting') return { label: 'Loading pose tracking…', action: undefined, icon: ScanLine }

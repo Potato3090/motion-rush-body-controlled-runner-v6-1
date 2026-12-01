@@ -1354,6 +1354,76 @@ for side in (-1,1):
         box((side*5.71,.045,z),(.18,.16,.29),iron,.02,'Edge locator shoe')
         box((side*5.71,.132,z),(.15,.021,.24),white,.008,'Positive track-edge marker')
 
+begin('track-junction-hardware')
+for side in (-1,1):
+    x=side*1.575
+    rod((x,-.074,-8.98),(x,-.074,8.98),.038,iron,4,name='Flush inter-track conduit')
+    for z in (-6.22,.46,5.88):
+        box((x,-.025,z),(.39,.085,.70),concrete,.013,'Cable inspection bedding')
+        box((x,.031,z),(.32,.048,.52),iron,.009,'Ribbed service hatch')
+        for d in (-.185,-.103,-.021,.061,.143):
+            box((x,.061,z+d),(.252,.018,.024),steel,name='Hatch rib')
+        box((x,.057,z+.279),(.20,.022,.049),amber,name='Inspection safety strip')
+    for z in (-8.05,3.3,8.25):
+        box((x,.012,z),(.216,.11,.41),blue,.018,'Low track reference beacon')
+        box((x,.075,z),(.13,.017,.24),orange,.005,'Beacon visibility tab')
+        box((x,.023,z+.211),(.104,.045,.014),lamp,.005,'Beacon approach reflector')
+    for z in (-3.81,2.77):
+        box((x,.035,z),(.676,.042,.92),iron,.012,'Cross-track maintenance step')
+        for row in range(5):
+            box((x,.059,z+(row-2)*.153),(.571,.023,.079),concrete,
+                name='Framed maintenance tread')
+
+begin('quay-service-cab')
+box((0,.091,0),(2.21,.182,1.63),concrete,.039,'Service cabin plinth')
+box((0,1.16,-.16),(1.98,2.20,1.38),blue,.061,'Painted rail-side cabin')
+box((0,2.25,-.11),(2.19,.18,1.63),iron,.058,'Folded cabin roof')
+box((0,2.354,-.20),(1.61,.14,1.06),lightblue,.034,'Standing seam roof panel')
+for x in (-.58,.44):
+    box((x,1.48,.561),(.61,.74,.071),iron,.033,'Cabin window gasket')
+    box((x,1.484,.608),(.48,.62,.037),glass,.011,'Cabin observation window')
+    box((x,1.65,.636),(.41,.028,.018),glint,name='Glazing reflection strip')
+box((0,.499,.568),(1.50,.50,.083),courier_shadow,.037,'Enamel access panels')
+for i in range(5):
+    box((.21+i*.093,.511,.619),(.046,.306,.025),steel,name='Crew room vent')
+box((0,2.015,.594),(1.30,.191,.056),iron,.021,'Cabin sign plate')
+legend('QUAY SIGNAL',(0,2.016,.631),.134,white)
+for x in (-1.20,1.20):
+    rod((x,.02,.43),(x,.91,.43),.064,iron,7,name='Galvanized safety post')
+    rod((x,.72,.43),(x,.86,.43),.067,amber,7,name='Safety post jacket')
+
+begin('quay-street-vendor')
+box((0,.88,-.25),(1.49,1.25,1.07),brick,.043,'Timber stall body')
+box((0,1.33,.406),(1.61,.096,.47),wood,.035,'Vendor countertop')
+for x in (-.69,.69):
+    rod((x,1.21,.27),(x,2.42,.24),.040,iron,7,name='Vendor canopy frame')
+awning(1.76,.79,2.30,-.46,blue)
+box((0,2.52,-.30),(1.59,.235,.079),brick,.019,'Vendor sign')
+legend('QUAY FRUIT',(0,2.52,-.251),.126,white)
+for side in (-1,1):
+    box((side*.52,1.43,.30),(.47,.126,.42),wood,.014,'Soft wood fruit crate')
+    for i in range(6):
+        x=side*.52+(i%3-1)*.12
+        z=.23+(i//3)*.10
+        orb((x,1.54,z),(.068,.063,.065),
+            [orange,amber,red][(i+(1 if side>0 else 0))%3],1,'Market fruit')
+for x in (-.65,.62):
+    rod((x,.31,-.42),(x,.31,-.08),.217,rubber,10,name='Rolling cart wheel')
+    rod((x,.31,-.078),(x,.31,-.06),.073,steel,8,name='Cart axle hub')
+
+begin('quay-dispatch-totem')
+box((0,.079,0),(.68,.16,.51),concrete,.042,'Post base')
+box((0,1.34,0),(.24,2.68,.22),iron,.024,'Enamel wayfinding post')
+box((0,2.34,.056),(1.19,.50,.107),blue,.059,'Double faced district sign')
+box((0,2.33,.123),(1.08,.40,.044),courier_shadow,.031,'Letterboard bezel')
+legend('NORTH QUAY',(0,2.369,.155),.126,white)
+legend('MARKET WALK',(0,2.216,.155),.087,amber)
+box((0,1.62,.125),(.55,.35,.095),iron,.031,'Transit arrival board')
+for i in range(4):
+    box((0,1.52+i*.056,.18),(.39,.023,.016),lamp if i==3 else amber,.006,'Backlit departure row')
+for side in (-1,1):
+    box((side*.20,.52,.06),(.126,.88,.13),blue,.014,'Rounded sign post brace')
+
 begin('diagnostic-box')
 box((0,0,0),(1,1,1),iron,name='Unit clearance proxy for developer wireframes')
 begin('contact-shadow')
@@ -1659,7 +1729,7 @@ def bake_atmosphere():
 def subdivide_track_spans():
     """Add axial sections so adjacent meshes follow the same projected curve."""
     bpy.context.view_layer.update()
-    names = ('station-floor','track-bed','rail','catenary','track-shoulder-services')
+    names = ('station-floor','track-bed','rail','catenary','track-shoulder-services','track-junction-hardware')
     for name in names:
         for obj in bpy.data.objects[name].children:
             world = obj.matrix_world

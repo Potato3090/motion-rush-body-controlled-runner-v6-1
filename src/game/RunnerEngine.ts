@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { CRUISE_SPEED, ENTRY_SPEED, MAX_SPEED, SPEED_STEP_DISTANCE, getRunnerSpeed } from './runnerPace'
 import { applyWorldPresentation, createPresentationDepth, HORIZON_LIMIT, setStreamBand, type StreamBand } from './worldPresentation'
 import { SURFACE_TILE_ATTRIBUTE, TransitModels, type TransitPlacement } from './transitModels'
 import type { CameraViewMode } from './presentationSettings'
@@ -188,8 +189,6 @@ const PLAYER_Z = 5.5
 const GROUND_COIN_TRAILS = 10
 const GROUND_COIN_REAR_Z = 13
 const ROUTE_COIN_OFFSETS = [18.1, 16.4, 14.4, 10, 5, 0, -5, -10, -15, -18.2, -20.8, -22.8] as const
-const START_SPEED = 19
-const MAX_SPEED = 35
 const TRAIN_ROOF_HEIGHT = ROUTE_ROOF_HEIGHT
 const OBSTACLE_TRAIN_ROOF_HEIGHT = 3
 const RAMP_LENGTH = ROUTE_RAMP_LENGTH
@@ -211,6 +210,8 @@ const CHASE_CAMERA = {
   portraitFov: 55,
   landscapeFov: 52,
 } as const
+const TRACK_RECYCLE_Z = CHASE_CAMERA.positionZ + TRACK_LENGTH / 2 + 1.5
+const TRACK_DRESSING_FADE: StreamBand = [35, 75, 3]
 const RUNNER_POV_CAMERA = {
   eyeHeight: PLAYER_CHARACTER.visualFootOffset + PLAYER_CHARACTER.visualHeight * 0.88 + 1.00,
   crouchDrop: PLAYER_CHARACTER.crouchPelvisDrop * PLAYER_CHARACTER.visualScale * 0.42,
@@ -502,6 +503,7 @@ interface CityDepthInstance {
   x: number
   y: number
   z: number
+  initialZ: number
   rotationY: number
 }
 
@@ -680,7 +682,7 @@ export class RunnerEngine {
   private laneVisualLean = 0
   private readonly characterPoseInput: CharacterPoseInput = {
     elapsed: 0,
-    speed: START_SPEED,
+    speed: ENTRY_SPEED,
     crouch: 0,
     airborne: false,
     jumpVelocity: 0,
@@ -706,7 +708,7 @@ export class RunnerEngine {
   private recycledGroundCoinCount = 0
   private recycledGroundCoinLane = 1
   private score = 0
-  private speed = START_SPEED
+  private speed = ENTRY_SPEED
   private snapshotTimer = 0
   private destroyed = false
   private lastHazardLane = 1
@@ -835,10 +837,10 @@ export class RunnerEngine {
   }
 
   start() {
-    this.distance = this.maxSpeedTestMode ? (MAX_SPEED - START_SPEED) * 235 : 0
+    this.distance = this.maxSpeedTestMode ? (MAX_SPEED - CRUISE_SPEED) * SPEED_STEP_DISTANCE : 0
     this.coinCount = 0
     this.score = 0
-    this.speed = this.maxSpeedTestMode ? MAX_SPEED : START_SPEED
+    this.speed = this.maxSpeedTestMode ? MAX_SPEED : ENTRY_SPEED
     this.elapsed = 0
     this.laneIndex = 1
     this.targetX = 0
@@ -866,7 +868,9 @@ export class RunnerEngine {
     if (this.cameraViewMode === 'third-person') this.resetChaseCameraPresentation()
     else this.updateRunnerPovCamera(1)
     this.landingEffectAge = 1
+    this.resetSceneryPlacement()
     this.resetWorldObjects()
+    this.syncTrackInstances()
     this.emitSnapshot()
   }
 
@@ -1152,6 +1156,7 @@ export class RunnerEngine {
           x: placement.side * placement.setback,
           y: 0,
           z: segmentZ + placement.zOffset,
+          initialZ: segmentZ + placement.zOffset,
           rotationY: placement.side > 0 ? Math.PI : 0,
         })
         midInstancesByFamily.set(familyId, instances)
@@ -1169,6 +1174,7 @@ export class RunnerEngine {
           x: placement.side * placement.setback,
           y: 0,
           z: segmentZ + placement.zOffset,
+          initialZ: segmentZ + placement.zOffset,
           rotationY: placement.side > 0 ? Math.PI : 0,
         })
         farInstancesByFamily.set(familyId, instances)
@@ -1699,10 +1705,11 @@ export class RunnerEngine {
     this.trackInstances = track
     if (!mode) {
       this.detailedTrackInstances = this.createTransitInstances(
-        [{ asset: 'station-pavement-detail' }, { asset: 'track-shoulder-services' }],
+        [{ asset: 'station-pavement-detail' }, { asset: 'track-shoulder-services' },
+          { asset: 'track-junction-hardware' }],
         TRACK_SEGMENTS,
         'stage-13r-track-foreground',
-        [33, 65, 1],
+        TRACK_DRESSING_FADE,
       )
     }
     const detailCapacity = TRACK_SEGMENTS * this.trackDetailTileCenters.length * LANES.length
@@ -1732,6 +1739,12 @@ export class RunnerEngine {
       root.add(visual)
       this.overheadGantries.push(root)
     }
+    this.scene.add(...this.overheadGantries)
+    this.resetTrackPlacement()
+    this.syncTrackInstances()
+  }
+
+  private resetTrackPlacement() {
     let overheadIndex = 0
     for (let index = 0; index < TRACK_SEGMENTS; index += 1) {
       this.trackZs[index] = -index * TRACK_LENGTH + 9
@@ -1740,8 +1753,18 @@ export class RunnerEngine {
         overheadIndex += 1
       }
     }
-    this.scene.add(...this.overheadGantries)
-    this.syncTrackInstances()
+  }
+
+  private resetSceneryPlacement() {
+    this.resetTrackPlacement()
+    for (const [index, cell] of this.scenery.entries()) {
+      cell.position.z = -index * SCENERY_SPACING
+      this.updateSceneryVisibility(cell)
+    }
+    for (const layer of this.cityDepthLayers) {
+      for (const instance of layer.instances) instance.z = instance.initialZ
+    }
+    this.syncCityDepthLayers()
   }
 
   private createTransitInstances(placements: TransitPlacement[], count: number, name: string, band?: StreamBand) {
@@ -1809,7 +1832,8 @@ export class RunnerEngine {
       this.instanceTransform.scale.set(1, 1, 1)
       this.instanceTransform.updateMatrix()
       const trackZ = this.trackZs[index]
-      if (this.detailedTrackInstances && trackZ >= PLAYER_Z - 65) {
+      if (this.detailedTrackInstances &&
+        trackZ + TRACK_LENGTH / 2 >= PLAYER_Z - TRACK_DRESSING_FADE[1]) {
         this.detailedTrackInstances.setMatrixAt(detailedIndex, this.instanceTransform.matrix)
         detailedIndex += 1
       }
@@ -1993,6 +2017,20 @@ export class RunnerEngine {
         position: [buildingPosition[0] - buildingSide * 1.25, ground + roofHeight + 0.13, 1.24],
       }
       facade.push(waterTower)
+    }
+    if (index % 4 === 0) {
+      streetClusters.push({
+        asset: 'quay-service-cab', position: [side * 9.65, ground, -3.40], yaw: facing / 2,
+      })
+    } else if (index % 4 === 2) {
+      streetClusters.push({
+        asset: 'quay-street-vendor', position: [-side * 10.1, ground, -4.18], yaw: -facing,
+      })
+    }
+    if (index % 3 !== 2) {
+      streetClusters.push({
+        asset: 'quay-dispatch-totem', position: [-side * 7.63, platform, 4.95], yaw: -facing / 2,
+      })
     }
     add(`stage-12-near-scenery-${index}`, [...placements, ...streetClusters], [57, 86, 1])
     if (distantCanopy) add('station-canopy-silhouette', [distantCanopy], [57, 86, 2])
@@ -3220,7 +3258,7 @@ export class RunnerEngine {
 
   private updateGame(delta: number) {
     this.elapsed += delta
-    this.speed = Math.min(MAX_SPEED, START_SPEED + this.distance / 235)
+    this.speed = this.maxSpeedTestMode ? MAX_SPEED : getRunnerSpeed(this.elapsed, this.distance)
     const travel = this.speed * delta
     this.distance += travel
     this.score = Math.floor(this.distance * 4.5) + this.coinCount * 25
@@ -3304,7 +3342,7 @@ export class RunnerEngine {
     const totalTrackLength = TRACK_LENGTH * TRACK_SEGMENTS
     for (let index = 0; index < this.trackZs.length; index += 1) {
       this.trackZs[index] += travel
-      if (this.trackZs[index] > 18) this.trackZs[index] -= totalTrackLength
+      if (this.trackZs[index] > TRACK_RECYCLE_Z) this.trackZs[index] -= totalTrackLength
     }
     for (let index = 0; index < this.overheadZs.length; index += 1) {
       this.overheadZs[index] += travel
