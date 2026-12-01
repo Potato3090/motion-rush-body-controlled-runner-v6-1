@@ -1,5 +1,8 @@
 export type Cue = 'three' | 'two' | 'one' | 'go' | 'coin' | 'impact'
 
+const COIN_MIN_INTERVAL = 0.14
+const COIN_MAX_DURATION = 0.13
+
 const cues: Cue[] = ['three', 'two', 'one', 'go', 'coin', 'impact']
 
 export class TransitAudio {
@@ -9,6 +12,7 @@ export class TransitAudio {
   private musicBuffer?: Promise<AudioBuffer>
   private music?: { source: AudioBufferSourceNode; gain: GainNode; started: number; duration: number }
   private musicOffset = 0
+  private lastCoinAt = -Infinity
   muted = false
 
   unlock() {
@@ -52,13 +56,18 @@ export class TransitAudio {
     const requestedAt = performance.now()
     void this.prepare(context, cue).then((sample) => {
       if (this.muted || context.state !== 'running' || performance.now() - requestedAt > 250) return
+      if (cue === 'coin') {
+        if (context.currentTime - this.lastCoinAt < COIN_MIN_INTERVAL) return
+        this.lastCoinAt = context.currentTime
+      }
       const source = context.createBufferSource()
       const gain = context.createGain()
       source.buffer = sample
-      gain.gain.value = cue === 'impact' ? 0.4 : cue === 'coin' ? 0.21 : 0.26
+      gain.gain.value = cue === 'impact' ? 0.4 : cue === 'coin' ? 0.24 : 0.26
       source.connect(gain).connect(context.destination)
       source.onended = () => { source.disconnect(); gain.disconnect() }
-      source.start()
+      if (cue === 'coin') source.start(0, 0, Math.min(sample.duration, COIN_MAX_DURATION))
+      else source.start()
     }).catch(() => undefined)
   }
 
@@ -119,6 +128,7 @@ export class TransitAudio {
     this.musicBuffer = undefined
     this.musicOffset = 0
     this.samples.clear()
+    this.lastCoinAt = -Infinity
   }
 
 }

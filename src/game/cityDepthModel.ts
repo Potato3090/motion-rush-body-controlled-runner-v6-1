@@ -71,9 +71,9 @@ export const CITY_DEPTH = {
   // Exact existing 4/6/4-floor variants; no Stage 9 rescaling or new facade family.
   sharedMidBuildingModels: [0, 2, 4] as const,
   parallax: {
-    foreground: 0.92,
-    mid: 0.76,
-    far: 0.54,
+    foreground: 1,
+    mid: 1,
+    far: 1,
   } as const,
   visibility: {
     midBackCullZ: -208,

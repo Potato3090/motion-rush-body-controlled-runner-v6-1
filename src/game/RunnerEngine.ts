@@ -185,6 +185,9 @@ const LANES = [-3.15, 0, 3.15]
 const TRACK_LENGTH = TRACK_SYSTEM.segmentLength
 const TRACK_SEGMENTS = TRACK_SYSTEM.segmentCount
 const PLAYER_Z = 5.5
+const GROUND_COIN_TRAILS = 10
+const GROUND_COIN_REAR_Z = 13
+const ROUTE_COIN_OFFSETS = [18.1, 16.4, 14.4, 10, 5, 0, -5, -10, -15, -18.2, -20.8, -22.8] as const
 const START_SPEED = 19
 const MAX_SPEED = 35
 const TRAIN_ROOF_HEIGHT = ROUTE_ROOF_HEIGHT
@@ -203,20 +206,20 @@ const CHASE_CAMERA = {
   positionZ: 15.1,
   lookHeight: 1.02,
   lookZ: -5.70,
-  surfaceHeightFactor: 1,
-  surfaceLookFactor: 1,
-  lateralPositionFactor: 0.72,
-  lateralLookFactor: 0.44,
+  surfaceHeightFactor: 0.70,
+  lateralPositionFactor: 0.51,
   portraitFov: 55,
   landscapeFov: 52,
 } as const
 const RUNNER_POV_CAMERA = {
   eyeHeight: PLAYER_CHARACTER.visualFootOffset + PLAYER_CHARACTER.visualHeight * 0.88 + 1.00,
-  crouchDrop: PLAYER_CHARACTER.crouchPelvisDrop * PLAYER_CHARACTER.visualScale + 0.24,
+  crouchDrop: PLAYER_CHARACTER.crouchPelvisDrop * PLAYER_CHARACTER.visualScale * 0.42,
   positionZ: PLAYER_Z - 0.04,
   lookDown: 4.45,
   lookDistance: 21,
-  followRate: 22,
+  followRate: 5.2,
+  jumpFollow: 0.23,
+  surfaceFollow: 0.76,
 } as const
 const CAMERA_FAR = 180
 const WORLD_WIDTH = {
@@ -738,8 +741,6 @@ export class RunnerEngine {
   }
   private surfaceHeight = 0
   private previousSurfaceHeight = 0
-  private cameraLookHeight: number = CHASE_CAMERA.lookHeight
-  private cameraLookX = 0
   private burstCursor = 0
   private landingEffectAge = 1
   private readonly profiling = new URLSearchParams(window.location.search).has('profile')
@@ -813,8 +814,6 @@ export class RunnerEngine {
       this.fallbackSlideTimer = 0
       this.surfaceHeight = 0
       this.previousSurfaceHeight = 0
-      this.cameraLookHeight = CHASE_CAMERA.lookHeight
-      this.cameraLookX = 0
       this.supportLaneIndex = 1
       this.surfaceTransitionKind = 'same-lane'
       this.elevatedTransfer.active = false
@@ -864,8 +863,6 @@ export class RunnerEngine {
     this.previousLandingSurface.lane = 1
     this.previousLandingSurface.height = 0
     this.previousLandingSurface.kind = 'ground'
-    this.cameraLookHeight = CHASE_CAMERA.lookHeight
-    this.cameraLookX = 0
     if (this.cameraViewMode === 'third-person') this.resetChaseCameraPresentation()
     else this.updateRunnerPovCamera(1)
     this.landingEffectAge = 1
@@ -1035,10 +1032,7 @@ export class RunnerEngine {
       this.scene.add(hazard.group)
     }
 
-    for (let i = 0; i < 46; i += 1) {
-      const coin = this.createCoin()
-      this.coins.push(coin)
-    }
+    this.createCoinPool()
     this.createCoinInstances()
 
     this.createEffects()
@@ -1609,8 +1603,14 @@ export class RunnerEngine {
     return { group, train, lane, theme, direction, trainPreset: 'long' }
   }
 
-  private createCoin(): Coin {
-    return { mesh: new THREE.Group(), lane: 1, collected: false, baseY: 1.1 }
+  private createCoinPool() {
+    // All trails are placed before countdown. The tail stays beyond the fog
+    // even after a trail has advanced to the rear recycle boundary.
+    const count = this.roofRoutes.length * ROUTE_COIN_OFFSETS.length +
+      GROUND_COIN_TRAILS * READABILITY_PLACEMENT.coinTrailLength
+    for (let index = 0; index < count; index += 1) {
+      this.coins.push({ mesh: new THREE.Group(), lane: 1, collected: false, baseY: 1.1 })
+    }
   }
 
   private createCoinInstances() {
@@ -1627,16 +1627,19 @@ export class RunnerEngine {
   private syncCoinInstances() {
     const instances = this.coinInstances
     if (!instances) return
-    for (let index = 0; index < this.coins.length; index += 1) {
-      const coin = this.coins[index]
+    let activeCount = 0
+    for (const coin of this.coins) {
+      const z = coin.mesh.position.z
+      if (coin.collected || !coin.mesh.visible || z <= -HORIZON_LIMIT ||
+        z >= READABILITY_PLACEMENT.gameplayVisibleFarZ) continue
       this.instanceTransform.position.copy(coin.mesh.position)
       this.instanceTransform.rotation.copy(coin.mesh.rotation)
-      const inActiveRange = coin.mesh.position.z > -HORIZON_LIMIT &&
-        coin.mesh.position.z < READABILITY_PLACEMENT.gameplayVisibleFarZ
-      this.instanceTransform.scale.setScalar(!coin.collected && coin.mesh.visible && inActiveRange ? 1 : 0)
+      this.instanceTransform.scale.setScalar(1)
       this.instanceTransform.updateMatrix()
-      instances.setMatrixAt(index, this.instanceTransform.matrix)
+      instances.setMatrixAt(activeCount, this.instanceTransform.matrix)
+      activeCount += 1
     }
+    instances.count = activeCount
     instances.instanceMatrix.needsUpdate = true
   }
 
@@ -1975,11 +1978,6 @@ export class RunnerEngine {
       position: buildingPosition,
       yaw: buildingYaw,
     }]
-    const shell: TransitPlacement[] = [{
-      asset: landmark ? `${landmark}-shell` : `building-near-shell-${building}`,
-      position: buildingPosition,
-      yaw: buildingYaw,
-    }]
     if (landmark === 'quay-hall') {
       const yard: TransitPlacement = {
         asset: 'quay-yard-arcade',
@@ -1987,7 +1985,6 @@ export class RunnerEngine {
         yaw: -buildingSide * Math.PI / 3.2,
       }
       facade.push(yard)
-      shell.push(yard)
     }
     if (!landmark && (building === 'stepped-block' || building === 'podium-block')) {
       const roofHeight = building === 'stepped-block' ? 14.2 : 11.6
@@ -1996,13 +1993,17 @@ export class RunnerEngine {
         position: [buildingPosition[0] - buildingSide * 1.25, ground + roofHeight + 0.13, 1.24],
       }
       facade.push(waterTower)
-      shell.push(waterTower)
     }
     add(`stage-12-near-scenery-${index}`, [...placements, ...streetClusters], [57, 86, 1])
     if (distantCanopy) add('station-canopy-silhouette', [distantCanopy], [57, 86, 2])
     if (index % 3 !== 2 && !hasBridge) add('station-infill', [infill], [82, 110, 1])
-    add('station-building-detail', facade, [70, 100, 1])
-    add('station-building-shell', shell, [70, 100, 2])
+    add('quay-perimeter-blocks', [-1, 1].map((edge) => ({
+      asset: `quay-perimeter-${(index + (edge > 0 ? 1 : 0)) % 3}`,
+      position: [edge * 18.8, 0.30, 0],
+      yaw: edge < 0 ? Math.PI : 0,
+    })))
+    // Keep facade silhouettes stable all the way through the fog boundary.
+    add('station-building-detail', facade)
     if (hasTree) {
       const position: [number, number, number] = [planting.side * 9.2, ground, planting.treeZ]
       add(`stage-17-tree-full-${index}`, [{ asset: `tree-${index % 3}-near`, position }], [33, 61, 1])
@@ -2459,9 +2460,9 @@ export class RunnerEngine {
       }
     }
 
-    const routeCoinZs = [18.1, 16.4, 14.4, 10, 5, 0, -5, -10, -15, -18.2, -20.8, -22.8]
+    const routeCoinZs = ROUTE_COIN_OFFSETS
     const routeCoinCount = routeCoinZs.length * this.roofRoutes.length
-    let groundCoinZ = -31.5
+    let groundCoinZ = -21.5
     let groundCoinTrailLane: number = getCoinTrailPreferredLane(0)
     this.coins.forEach((coin, index) => {
       coin.route = undefined
@@ -2506,8 +2507,8 @@ export class RunnerEngine {
       coin.mesh.position.set(LANES[lane], coin.baseY, z)
       coin.mesh.rotation.y = 0
     })
-    this.recycledGroundCoinCount = 0
-    this.recycledGroundCoinLane = getCoinTrailPreferredLane(0)
+    this.recycledGroundCoinCount = this.coins.length - routeCoinCount
+    this.recycledGroundCoinLane = groundCoinTrailLane
     this.updateTrackActorVisibility()
     this.syncCoinInstances()
   }
@@ -2593,7 +2594,7 @@ export class RunnerEngine {
   private recycleCoin(coin: Coin) {
     let farthestZ = Number.POSITIVE_INFINITY
     for (const item of this.coins) {
-      if (!item.route) farthestZ = Math.min(farthestZ, item.mesh.position.z)
+      if (!item.route && item !== coin) farthestZ = Math.min(farthestZ, item.mesh.position.z)
     }
     const sequenceIndex = this.recycledGroundCoinCount
     const trailOffset = sequenceIndex % READABILITY_PLACEMENT.coinTrailLength
@@ -2976,7 +2977,9 @@ export class RunnerEngine {
       cameraY: this.camera.position.y,
       cameraZ: this.camera.position.z,
       cameraFov: this.camera.fov,
-      cameraLookHeight: this.cameraLookHeight,
+      cameraLookHeight: this.cameraViewMode === 'runner-pov'
+        ? this.camera.position.y - RUNNER_POV_CAMERA.lookDown
+        : this.camera.position.y + CHASE_CAMERA.lookHeight - CHASE_CAMERA.groundHeight,
       cameraLookZ: CHASE_CAMERA.lookZ,
       worldOuterEdge: WORLD_WIDTH.cityGroundOuterEdge,
       foundationDepth: WORLD_WIDTH.foundationDepth,
@@ -3278,7 +3281,7 @@ export class RunnerEngine {
       const band = child.userData.streamBand as StreamBand | undefined
       child.visible = item.visible && (!band || (band[2] === 1 ? distance < band[1] : distance >= band[0]))
       child.castShadow = child.visible && casts && band?.[2] !== 2 &&
-        !child.name.startsWith('stage-17-low-vegetation')
+        !child.name.startsWith('stage-17-low-vegetation') && child.name !== 'quay-perimeter-blocks'
     }
   }
 
@@ -3341,8 +3344,12 @@ export class RunnerEngine {
       coin.mesh.rotation.y += delta * 5.6
       coin.mesh.rotation.z = Math.sin(this.elapsed * 2.2 + coin.mesh.position.z) * 0.08
       coin.mesh.position.y = coin.baseY + Math.sin(this.elapsed * 5.5 + coin.mesh.position.z * 0.16) * 0.08
-      if (!coin.route && coin.mesh.position.z > 13) this.recycleCoin(coin)
     })
+    // Advance the full pool first. Appending a trail behind positions that
+    // have not advanced yet would shorten the buffer on long frames.
+    const expired = this.coins.filter((coin) => !coin.route && coin.mesh.position.z > GROUND_COIN_REAR_Z)
+    if (expired.length > 1) expired.sort((a, b) => b.mesh.position.z - a.mesh.position.z)
+    for (const coin of expired) this.recycleCoin(coin)
     this.syncCoinInstances()
 
     this.updateEffects(delta)
@@ -3501,40 +3508,45 @@ export class RunnerEngine {
     this.updatePlayerShadow(this.jumpMotion.height, landingCompression)
 
     if (this.cameraViewMode === 'runner-pov') return
-    const targetCameraY = CHASE_CAMERA.groundHeight + this.surfaceHeight * CHASE_CAMERA.surfaceHeightFactor
-    const targetCameraX = this.player.position.x * CHASE_CAMERA.lateralPositionFactor
-    this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, targetCameraX, 1 - Math.exp(-delta * 7))
-    this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, targetCameraY, 1 - Math.exp(-delta * 5.5))
-    const targetLookHeight = CHASE_CAMERA.lookHeight + this.surfaceHeight * CHASE_CAMERA.surfaceLookFactor
-    this.cameraLookHeight = THREE.MathUtils.lerp(this.cameraLookHeight, targetLookHeight, 1 - Math.exp(-delta * 6))
-    this.cameraLookX = THREE.MathUtils.lerp(
-      this.cameraLookX,
-      this.player.position.x * CHASE_CAMERA.lateralLookFactor,
-      1 - Math.exp(-delta * 7),
+    const targetY = CHASE_CAMERA.groundHeight + this.surfaceHeight * CHASE_CAMERA.surfaceHeightFactor
+    const targetX = this.player.position.x * CHASE_CAMERA.lateralPositionFactor
+    const followX = damp(this.camera.position.x, targetX, 4.9, delta)
+    const horizontalHalfWidth = (CHASE_CAMERA.positionZ - PLAYER_Z) * this.camera.aspect *
+      Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2)
+    const framingMargin = Math.max(0.4, horizontalHalfWidth - 0.66)
+    this.camera.position.x = THREE.MathUtils.clamp(
+      followX,
+      this.player.position.x - framingMargin,
+      this.player.position.x + framingMargin,
     )
-    this.camera.position.z = THREE.MathUtils.lerp(
-      this.camera.position.z,
-      CHASE_CAMERA.positionZ,
-      1 - Math.exp(-delta * 4),
+    this.camera.position.y = damp(this.camera.position.y, targetY, 3.8, delta)
+    this.camera.position.z = CHASE_CAMERA.positionZ
+    this.aimChaseCamera()
+  }
+
+  private aimChaseCamera() {
+    // Translation communicates a lane change without yawing or pitching the horizon.
+    this.camera.lookAt(
+      this.camera.position.x,
+      this.camera.position.y + CHASE_CAMERA.lookHeight - CHASE_CAMERA.groundHeight,
+      CHASE_CAMERA.lookZ,
     )
-    this.camera.lookAt(this.cameraLookX, this.cameraLookHeight, CHASE_CAMERA.lookZ)
   }
 
   private resetChaseCameraPresentation() {
-    this.cameraLookHeight = CHASE_CAMERA.lookHeight
-    this.cameraLookX = 0
     this.camera.position.set(0, CHASE_CAMERA.groundHeight, CHASE_CAMERA.positionZ)
-    this.camera.lookAt(0, this.cameraLookHeight, CHASE_CAMERA.lookZ)
+    this.aimChaseCamera()
   }
 
   private updateRunnerPovCamera(delta: number) {
-    const targetX = this.player.position.x
-    const crouchBlend = this.status === 'playing' ? this.crouchVisualBlend : 0
-    const targetY = this.player.position.y + RUNNER_POV_CAMERA.eyeHeight -
-      crouchBlend * RUNNER_POV_CAMERA.crouchDrop
-    const blend = 1 - Math.exp(-delta * RUNNER_POV_CAMERA.followRate)
-    this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, targetX, blend)
-    this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, targetY, blend)
+    const playing = this.status === 'playing'
+    const crouchBlend = playing ? this.crouchVisualBlend : 0
+    const jumpHeight = playing ? this.jumpMotion.height : 0
+    const targetY = RUNNER_POV_CAMERA.eyeHeight +
+      this.surfaceHeight * RUNNER_POV_CAMERA.surfaceFollow +
+      jumpHeight * RUNNER_POV_CAMERA.jumpFollow - crouchBlend * RUNNER_POV_CAMERA.crouchDrop
+    this.camera.position.x = damp(this.camera.position.x, this.player.position.x, RUNNER_POV_CAMERA.followRate, delta)
+    this.camera.position.y = damp(this.camera.position.y, targetY, RUNNER_POV_CAMERA.followRate, delta)
     this.camera.position.z = RUNNER_POV_CAMERA.positionZ
     this.camera.lookAt(
       this.camera.position.x,

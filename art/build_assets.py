@@ -1283,6 +1283,33 @@ for lod in ('detail','shell'):
                         box((x+bx,y-.52,2.10),(.034,.32,.052),iron,name='Balcony picket')
 
 
+# Continuous perimeter blocks frame open street ends behind the detailed shops.
+# Every 13.5 m section meets the next section at the plinth.
+for variant in range(3):
+    begin(f'quay-perimeter-{variant}')
+    box((0,.63,0),(3.48,1.26,13.50),concrete,.028,'Continuous quay backing plinth')
+    for cell in range(3):
+        z = (cell-1)*4.5
+        h = (6.2,8.35,7.15,9.0,6.65)[(variant*2+cell)%5]
+        finish = [stone[0],stone[2],brick,stone[4],stone[5]][(variant*3+cell)%5]
+        depth = 3.4 + (cell%2)*.49
+        box((0,h/2+.64,z),(depth,h,4.49),finish,.055,'Continuous rear street block')
+        front = -depth/2
+        box((front-.019,1.32,z),(.12,1.56,4.48),concrete,.027,'Recessed circulation base')
+        box((front-.052,h+.66,z),(.35,.15,4.50),iron,.026,'Parapet metal coping')
+        box((.86,h+.77,z+.24),(1.24,.39,1.34),concrete,.068,'Capped roof enclosure')
+        for floor in range(3):
+            y=(floor+.70)*(h-1.6)/3+1.47
+            for bay in (-1.10,0,1.10):
+                window = glint if (variant+cell+floor+int(bay))%6==0 else glass
+                box((front-.032,y,z+bay),(.13,1.13,.77),concrete,.024,'Inset sash surround')
+                box((front-.103,y,z+bay),(.035,.99,.63),window,.01,'Glazed rear street window')
+            box((front-.11,y-.55,z),(.225,.086,4.34),finish,.018,'Continuous masonry sill course')
+        for bay in (-1.13,1.13):
+            box((front-.107,1.07,z+bay),(.035,1.24,.78),blue,.018,'Street-level enamel service door')
+            box((front-.116,1.66,z+bay),(.053,.081,.87),steel,.012,'Drain rain hood')
+        box((front-.080,2.13,z),(.210,.137,4.34),iron,.023,'Arcade cornice')
+
 begin('quay-rooftop')
 for x in (-.68,.68):
     box((x,.36,0),(.15,.72,.16),iron,.026,'Rooftop tank legs')
