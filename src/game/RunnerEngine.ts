@@ -14,8 +14,6 @@ import {
   BOARD_DURATION,
   BOARD_RECOVERY_SECONDS,
   BOARD_SPEED_FACTOR,
-  loadBoardReadyAt,
-  storeBoardReadyAt,
 } from './boardModel'
 import { RunnerAnimation } from './runnerAnimation'
 import type { CameraViewMode } from './presentationSettings'
@@ -705,7 +703,7 @@ export class RunnerEngine {
   private boardBlast?: CoinBurst
   private boardPulse?: THREE.Mesh
   private boardRemaining = 0
-  private boardReadyAt = loadBoardReadyAt()
+  private boardReadyAt = 0
   private boardRecovery = 0
   private playerShadow?: THREE.Mesh
   private landingRing?: THREE.Mesh
@@ -890,6 +888,7 @@ export class RunnerEngine {
     if (this.cameraViewMode === 'third-person') this.resetChaseCameraPresentation()
     else this.updateRunnerPovCamera(1)
     this.landingEffectAge = 1
+    this.boardReadyAt = 0
     this.resetBoard()
     this.resetSceneryPlacement()
     this.resetWorldObjects()
@@ -1688,7 +1687,6 @@ export class RunnerEngine {
     const now = Date.now()
     if (now < this.boardReadyAt || this.boardRemaining > 0) return
     this.boardReadyAt = now + BOARD_COOLDOWN_MS
-    storeBoardReadyAt(this.boardReadyAt)
     this.boardRemaining = BOARD_DURATION
     this.updateBoardVisual()
     this.options.onPowerUp?.()

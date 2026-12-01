@@ -8,7 +8,7 @@ import {
   normalizeHorizontalSensitivity,
   resolveAbsoluteLane,
 } from '../game/poseControlModel'
-import { CameraGestures, type CameraCommand, type PoseLandmark } from '../game/gestureModel'
+import { CameraGestures, isCalibrationPose, type CameraCommand, type PoseLandmark } from '../game/gestureModel'
 import type { CalibrationBaseline, GameStatus, PoseSignal, RunnerLane } from '../game/types'
 import {
   createVerticalIntentState,
@@ -32,6 +32,8 @@ const WASM_ROOT = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/
 const MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task'
 const CALIBRATION_MS = 1200
+const T_CALIBRATION_MS = 800
+const T_POSE_CONFIRM_MS = 180
 const TRACKING_LOSS_RELEASE_FRAMES = 4
 
 const CONNECTIONS: Array<[number, number]> = [
@@ -64,8 +66,12 @@ export function usePoseControls({
   const baselineRef = useRef<CalibrationBaseline | null>(null)
   const filteredRef = useRef<{ x: number; y: number; at: number } | null>(null)
   const calibrationRef = useRef<{
-    started: number; x: number[]; y: number[]; torso: number[]; shoulders: number[]; hips: number[]
+    started: number; lastSampleAt: number; pose: 'neutral' | 't'
+    x: number[]; y: number[]; torso: number[]; shoulders: number[]; hips: number[]
   } | null>(null)
+  const tCalibrationLatchedRef = useRef(false)
+  const tPoseSinceRef = useRef<number | null>(null)
+  const settleShouldersSinceRef = useRef<number | null>(null)
   const distanceScaleRef = useRef(1)
   const gesturesRef = useRef(new CameraGestures())
   const gestureSuppressedUntilRef = useRef(0)
@@ -156,6 +162,7 @@ export function usePoseControls({
     unreliableFramesRef.current += 1
     if (unreliableFramesRef.current >= TRACKING_LOSS_RELEASE_FRAMES) {
       gesturesRef.current.reset()
+      tPoseSinceRef.current = null
       filteredRef.current = null
     }
     if (
@@ -178,6 +185,27 @@ export function usePoseControls({
       }))
     }
   }, [])
+
+  const beginCalibration = useCallback((now: number, pose: 'neutral' | 't') => {
+    if (statusRef.current !== 'ready' && statusRef.current !== 'active') return
+    baselineRef.current = null
+    filteredRef.current = null
+    laneRef.current = 1
+    crouchingRef.current = false
+    verticalIntentRef.current = createVerticalIntentState(now)
+    distanceScaleRef.current = 1
+    gesturesRef.current.reset()
+    gestureSuppressedUntilRef.current = 0
+    tCalibrationLatchedRef.current = pose === 't'
+    settleShouldersSinceRef.current = null
+    calibrationRef.current = { pose, started: now, lastSampleAt: now, x: [], y: [], torso: [], shoulders: [], hips: [] }
+    onCrouchChangeRef.current(false)
+    setCalibrationProgress(0)
+    setStatus('calibrating')
+    setMessage(pose === 't' ? 'Hold both arms level…' : 'Hold your neutral running stance…')
+  }, [setStatus])
+
+  const calibrate = useCallback(() => beginCalibration(performance.now(), 'neutral'), [beginCalibration])
 
   const interpretPose = useCallback((landmarks: PoseLandmark[] | undefined, now: number) => {
     const indices = [11, 12, 23, 24]
@@ -244,21 +272,54 @@ export function usePoseControls({
       : { x: normalizedX, y: normalizedY, at: now }
     filteredRef.current = filtered
 
+    const mode = commandStatusRef.current
+    const tPose = (mode === 'menu' || calibrationRef.current?.pose === 't') &&
+      isCalibrationPose(landmarks, aspect, torsoSize)
+
+    if (mode === 'menu' && statusRef.current !== 'calibrating') {
+      if (!tPose) {
+        tCalibrationLatchedRef.current = false
+        tPoseSinceRef.current = null
+      } else if (!tCalibrationLatchedRef.current &&
+        (statusRef.current === 'ready' || statusRef.current === 'active')) {
+        tPoseSinceRef.current ??= now
+        if (now - tPoseSinceRef.current >= T_POSE_CONFIRM_MS) beginCalibration(now, 't')
+      }
+    }
+
     if (statusRef.current === 'calibrating') {
       const calibration = calibrationRef.current
       if (!calibration) return
-      calibration.x.push(filtered.x)
-      calibration.y.push(filtered.y)
+      if (calibration.pose === 't' && (!tPose || now - calibration.lastSampleAt > 240)) {
+        calibration.started = now
+        calibration.lastSampleAt = now
+        calibration.x.length = 0
+        calibration.y.length = 0
+        calibration.torso.length = 0
+        calibration.shoulders.length = 0
+        calibration.hips.length = 0
+        if (!tPose) {
+          setCalibrationProgress(0)
+          setMessage('Stretch both arms sideways to calibrate')
+          return
+        }
+      }
+      calibration.lastSampleAt = now
+      if (calibration.x.length === 0) calibration.started = now
+      calibration.x.push(mirroredCenterX)
+      calibration.y.push(shoulderY)
       calibration.torso.push(torsoSize)
       calibration.shoulders.push(shoulderWidth)
       calibration.hips.push(hipWidth)
-      const progress = Math.min(1, (now - calibration.started) / CALIBRATION_MS)
+      const duration = calibration.pose === 't' ? T_CALIBRATION_MS : CALIBRATION_MS
+      const progress = Math.min(1, (now - calibration.started) / duration)
       if (now - lastUiUpdateRef.current > 66) {
         lastUiUpdateRef.current = now
         setCalibrationProgress(progress)
-        setMessage(progress < 0.98 ? 'Hold your neutral running stance…' : 'Locked in!')
+        setMessage(calibration.pose === 't' ? 'Hold both arms level…' : 'Hold your neutral running stance…')
       }
       if (progress >= 1 && calibration.x.length > 8) {
+        settleShouldersSinceRef.current = calibration.pose === 't' ? 0 : null
         baselineRef.current = {
           centerX: average(calibration.x.slice(-30)),
           shoulderY: average(calibration.y.slice(-30)),
@@ -282,13 +343,33 @@ export function usePoseControls({
           jumpTriggered: false,
         })
         setStatus('active')
-        setMessage('CENTER LANE')
+        setMessage('Raise both arms to start')
       }
       return
     }
 
     const baseline = baselineRef.current
     if (statusRef.current !== 'active' || !baseline) return
+
+    // Raised arms can lift the shoulders. Refine only their neutral height
+    // while standing centered before play, leaving the T-pose's lane scale intact.
+    if (settleShouldersSinceRef.current !== null) {
+      if (mode === 'playing') settleShouldersSinceRef.current = null
+      else if (mode === 'menu' || mode === 'countdown') {
+        const armsDown = [15, 16].every((index) => {
+          const wrist = landmarks[index]
+          return wrist && (wrist.visibility ?? 1) >= .53 && wrist.y > shoulderY + torsoSize * .30
+        })
+        if (armsDown && Math.abs(filtered.x - baseline.centerX) < .035 &&
+          Math.abs(filtered.y - baseline.shoulderY) < baseline.torsoSize * .28) {
+          if (settleShouldersSinceRef.current === 0) settleShouldersSinceRef.current = now
+          if (now - settleShouldersSinceRef.current >= 110) {
+            baseline.shoulderY = filtered.y
+            settleShouldersSinceRef.current = null
+          }
+        } else settleShouldersSinceRef.current = 0
+      }
+    }
 
     const rawDeltaX = filtered.x - baseline.centerX
     const deltaX = applyHorizontalSensitivity(
@@ -304,7 +385,6 @@ export function usePoseControls({
     const laneChanged = nextLane !== previousLane
     laneRef.current = nextLane
 
-    const mode = commandStatusRef.current
     const gesture = mode ? gesturesRef.current.update(landmarks, aspect, torsoSize, now, mode) : null
     if (gesture?.command) onCommandRef.current(gesture.command)
     const movementEnabled = mode === 'playing' || mode === 'countdown'
@@ -328,7 +408,9 @@ export function usePoseControls({
     if (urgentUiUpdate || now - lastUiUpdateRef.current > 66) {
       lastUiUpdateRef.current = now
       setMessage(
-        verticalIntent.jumpTriggered
+        mode === 'menu'
+          ? 'Raise both arms to start'
+          : verticalIntent.jumpTriggered
           ? 'JUMP'
           : crouchingRef.current
             ? 'CROUCH'
@@ -343,7 +425,7 @@ export function usePoseControls({
         jumpTriggered: verticalIntent.jumpTriggered,
       })
     }
-  }, [publishTrackingLoss, setStatus])
+  }, [beginCalibration, publishTrackingLoss, setStatus])
 
   const poseLoop = useCallback(() => {
     let lastVideoTime = -1
@@ -435,7 +517,7 @@ export function usePoseControls({
       filteredRef.current = null
       unreliableFramesRef.current = 0
       setStatus('ready')
-      setMessage('Camera ready — keep hips and raised hands in frame')
+      setMessage('Stretch both arms sideways to calibrate')
       poseLoop()
       return true
     } catch (caught) {
@@ -457,24 +539,6 @@ export function usePoseControls({
     }
   }, [createDetector, poseLoop, setStatus])
 
-  const calibrate = useCallback(() => {
-    if (statusRef.current !== 'ready' && statusRef.current !== 'active') return
-    const now = performance.now()
-    baselineRef.current = null
-    filteredRef.current = null
-    laneRef.current = 1
-    crouchingRef.current = false
-    verticalIntentRef.current = createVerticalIntentState(now)
-    distanceScaleRef.current = 1
-    gesturesRef.current.reset()
-    gestureSuppressedUntilRef.current = 0
-    calibrationRef.current = { started: now, x: [], y: [], torso: [], shoulders: [], hips: [] }
-    onCrouchChangeRef.current(false)
-    setCalibrationProgress(0)
-    setStatus('calibrating')
-    setMessage('Hold your neutral running stance…')
-  }, [setStatus])
-
   const stopCamera = useCallback(() => {
     cameraRequestRef.current += 1
     cancelAnimationFrame(frameRef.current)
@@ -485,6 +549,9 @@ export function usePoseControls({
     baselineRef.current = null
     filteredRef.current = null
     calibrationRef.current = null
+    tCalibrationLatchedRef.current = false
+    tPoseSinceRef.current = null
+    settleShouldersSinceRef.current = null
     distanceScaleRef.current = 1
     gesturesRef.current.reset()
     laneRef.current = 1

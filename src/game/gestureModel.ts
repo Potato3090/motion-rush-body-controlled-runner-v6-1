@@ -1,6 +1,6 @@
 import type { GameStatus } from './types'
 
-export type CameraCommand = 'board' | 'restart' | 'pause' | 'resume'
+export type CameraCommand = 'board' | 'start' | 'restart' | 'pause' | 'resume'
 export interface PoseLandmark { x: number; y: number; visibility?: number; presence?: number }
 
 interface GestureFrame {
@@ -9,7 +9,7 @@ interface GestureFrame {
 }
 
 interface Point { x: number; y: number }
-const HOLD_MS = { pause: 340, resume: 340, restart: 560 } as const
+const HOLD_MS = { pause: 340, resume: 340, start: 560, restart: 560 } as const
 const CLAP_WINDOW = 600
 
 function point(landmarks: readonly PoseLandmark[], index: number, aspect: number): Point | undefined {
@@ -27,6 +27,14 @@ function sideArm(shoulder: Point, elbow: Point, wrist: Point, side: number, scal
     (wrist.x - elbow.x) * side > .20 * scale &&
     Math.abs(elbow.y - shoulder.y) < .20 * scale &&
     Math.abs(wrist.y - shoulder.y) < .22 * scale
+}
+
+export function isCalibrationPose(landmarks: readonly PoseLandmark[], aspect: number, scale: number) {
+  const [left, right, le, re, lw, rw] = [11, 12, 13, 14, 15, 16].map(index => point(landmarks, index, aspect))
+  if (!left || !right || !le || !re || !lw || !rw) return false
+  const side = left.x > right.x ? 1 : -1
+  return Math.abs(left.y - right.y) < .20 * scale &&
+    sideArm(left, le, lw, side, scale) && sideArm(right, re, rw, -side, scale)
 }
 
 function verticalArm(shoulder: Point, elbow: Point, wrist: Point, scale: number) {
@@ -65,7 +73,7 @@ export class CameraGestures {
     }
     this.phase = status
     this.lastFrame = now
-    if (status !== 'playing' && status !== 'paused' && status !== 'gameover') {
+    if (status !== 'menu' && status !== 'playing' && status !== 'paused' && status !== 'gameover') {
       return { command: null, engaged: false }
     }
     const [left, right, le, re, lw, rw] = [11, 12, 13, 14, 15, 16].map(index => point(landmarks, index, aspect))
@@ -99,8 +107,11 @@ export class CameraGestures {
     let pose: keyof typeof HOLD_MS | undefined
     if (status === 'playing' && leftOut && rightDown) pose = 'pause'
     else if (status === 'paused' && rightOut && leftDown) pose = 'resume'
-    else if (status === 'gameover' && this.restartArmed && wristsHigh && wristGap > .43 && handGap > .32 &&
-      verticalArm(left, le, lw, scale) && verticalArm(right, re, rw, scale)) pose = 'restart'
+    else if ((status === 'menu' || (status === 'gameover' && this.restartArmed)) &&
+      wristsHigh && wristGap > .43 && handGap > .32 &&
+      verticalArm(left, le, lw, scale) && verticalArm(right, re, rw, scale)) {
+      pose = status === 'menu' ? 'start' : 'restart'
+    }
 
     if (pose !== this.held) {
       this.held = pose

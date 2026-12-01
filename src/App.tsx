@@ -1,4 +1,4 @@
-import { BOARD_DURATION, formatBoardCooldown, loadBoardReadyAt } from './game/boardModel'
+import { BOARD_DURATION, formatBoardCooldown } from './game/boardModel'
 import type { CameraCommand } from './game/gestureModel'
 import { ENTRY_SPEED, MAX_SPEED } from './game/runnerPace'
 import type { TransitModels } from './game/transitModels'
@@ -130,7 +130,7 @@ function App({ models }: { models: TransitModels }) {
   }, [playCue])
 
   const beginRun = useCallback(() => {
-    setSnapshot({ ...EMPTY_SNAPSHOT, boardReadyAt: loadBoardReadyAt() })
+    setSnapshot(EMPTY_SNAPSHOT)
     stageRef.current?.reset()
     setCountdown(3)
     setStatus('countdown')
@@ -140,7 +140,7 @@ function App({ models }: { models: TransitModels }) {
   }, [audio, playCue])
 
   const handleCameraCommand = useCallback((command: CameraCommand) => {
-    if (command === 'restart' && status === 'gameover') beginRun()
+    if ((command === 'start' && status === 'menu') || (command === 'restart' && status === 'gameover')) beginRun()
     else if (command === 'board' && status === 'playing') performAction('board')
     else if (command === 'pause' && status === 'playing') setStatus('paused')
     else if (command === 'resume' && status === 'paused') setStatus('playing')
@@ -517,7 +517,8 @@ function App({ models }: { models: TransitModels }) {
               </b>
               <small>
                 {controlMode === 'touch' ? 'Swipe any direction' :
-                  cameraIsActive ? 'Camera is calibrated' : 'Video stays on this device'}
+                  cameraIsActive ? 'Raise both arms to start' :
+                  pose.status === 'ready' ? 'Or hold a T-pose' : 'Video stays on this device'}
               </small>
             </span>
             <ArrowRight className="button-arrow" size={22} />
@@ -628,7 +629,7 @@ function App({ models }: { models: TransitModels }) {
             </div>
             <div className="setup-tips">
               <h3><Settings2 size={17} /> BEST CAMERA SETUP</h3>
-              <p>Keep your hips and raised hands in frame. Stand in the center while calibrating.</p>
+              <p>Keep your hips and hands in frame. Hold a T-pose with both arms level to calibrate. Raise both arms straight up, hands apart, to start.</p>
               <p>Clap overhead to ride. Hold your left arm out to pause, or your right arm out to resume. After a run, hold both arms straight up with hands apart to restart.</p>
             </div>
             <p className="fallback-tip"><Hand size={16} /> Swipes, arrow keys, and the on-screen buttons always work as backup controls.</p>
