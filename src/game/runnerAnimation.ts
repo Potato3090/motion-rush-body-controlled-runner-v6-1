@@ -9,8 +9,8 @@ type RunnerState = Exclude<RunnerClip, 'Sprint'>
 
 // Travel per complete two-step cycle, in track units. Longer strides absorb
 // part of the pace increase before the feet have to turn over faster.
-const JOG_CYCLE_DISTANCE = 10.8
-const SPRINT_CYCLE_DISTANCE = 15
+const JOG_CYCLE_DISTANCE = 8.6
+const SPRINT_CYCLE_DISTANCE = 12.2
 
 const standardJumpDuration = JUMP_INITIAL_VELOCITY / JUMP_ASCENT_GRAVITY +
   JUMP_INITIAL_VELOCITY / Math.sqrt(JUMP_ASCENT_GRAVITY * JUMP_DESCENT_GRAVITY)
