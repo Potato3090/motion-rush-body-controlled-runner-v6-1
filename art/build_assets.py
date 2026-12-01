@@ -5,12 +5,15 @@ Run: blender --background --factory-startup --python art/build_assets.py
 from math import cos, exp, sin, pi
 from pathlib import Path
 from random import Random
+import sys
 
 import bpy
 import bmesh
 from mathutils import Vector
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT/'art'))
+from pack_assets import rewrite_glb
 bpy.ops.object.select_all(action='SELECT')
 bpy.ops.object.delete(use_global=False)
 scene = bpy.context.scene
@@ -272,11 +275,21 @@ for i in range(20):
 
 # Industrial station furniture and landscape.
 begin('lamp-post')
-rod((0,.12,0),(0,4.0,0),.105,iron,10,tip=.055,name='Tapered lamp standard')
-box((0,.13,0),(.44,.26,.44),concrete,.055,'Cast base')
-rod((0,3.98,0),(-.69,4.21,0),.055,iron,8)
-box((-.69,4.17,0),(.54,.18,.27),blue,.065,'Die-cast luminaire')
-box((-.69,4.073,0),(.40,.025,.17),lamp,.01,'Prismatic diffuser')
+rod((0,.13,0),(0,3.54,0),.105,iron,10,tip=.055,name='Tapered lamp standard')
+box((0,.13,0),(.46,.26,.45),concrete,.055,'Cast limestone pedestal')
+rod((0,.25,0),(0,.44,0),.141,blue,10,name='Foot shroud')
+rod((0,1.08,0),(0,1.137,0),.097,steel,10,name='Identification band')
+arm = [(0,3.43,0),(-.035,3.77,0),(-.20,4.01,0),(-.43,4.10,0),(-.68,4.10,0)]
+for start,end in zip(arm,arm[1:]):
+    rod(start,end,.055,iron,8,name='Curved cast luminaire bracket')
+rod((-.66,4.11,0),(-.66,4.24,0),.25,blue,12,tip=.10,name='Weathered enamel lamp shade')
+rod((-.66,4.071,0),(-.66,4.11,0),.23,iron,12,name='Cast lens trim')
+rod((-.66,4.041,0),(-.66,4.072,0),.196,lamp,12,name='Warm prismatic lens')
+for i in range(6):
+    angle = i*pi/3
+    x,z = -.66+.219*cos(angle),.219*sin(angle)
+    rod((x,4.063,z),(x,4.086,z),.018,steel,5,name='Service screw')
+
 
 begin('railing')
 for z in (-3.82,0,3.82):
@@ -287,36 +300,148 @@ for y in (.49,1.18):
 for i in range(14):
     box((0,.69,(i-6.5)*.55),(.046,.8,.046),blue,.008,'Infill picket')
 
-begin('planter')
-box((0,.22,0),(1.37,.44,1.02),concrete,.075,'Cast planter')
-box((0,.455,0),(1.18,.04,.86),soil,.04,'Soil inset')
-for x in (-.43,0,.43):
-    orb((x,.63,0),(.32,.23,.36),leaf[rng.randrange(1,4)],1,'Ground cover')
+def tapered_bough(points, radii, material, name, sides=7):
+    """Continuous curved trunk or branch with a scalloped cross-section."""
+    rings = []
+    for index, (point, radius) in enumerate(zip(points, radii)):
+        center = Vector(coords(point))
+        tangent = Vector(coords(points[min(index+1,len(points)-1)]))-Vector(coords(points[max(0,index-1)]))
+        tangent.normalize()
+        u = tangent.cross(Vector((0,1,0))).normalized()
+        v = tangent.cross(u)
+        for side in range(sides):
+            a = side * 2*pi / sides
+            r = radius*(1 + .11*sin(a*3+index*.8))
+            rings.append(center + r*(u*cos(a)+v*sin(a)))
+    faces = [tuple(reversed(range(sides)))]
+    for band in range(len(points)-1):
+        for i in range(sides):
+            a = band*sides+i
+            b = band*sides+(i+1)%sides
+            faces.append((a,b,b+sides,a+sides))
+    faces.append(tuple((len(points)-1)*sides+i for i in range(sides)))
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(rings, [], faces)
+    obj = bpy.data.objects.new(name, mesh)
+    for face in mesh.polygons[1:-1]:
+        face.use_smooth = True
+    return piece(obj, material, name)
 
-for form in range(3):
+
+def canopy_volume(point, size, material, detail, phase, name='Sculpted foliage mass'):
+    obj = orb(point, size, material, detail, name)
+    for vertex in obj.data.vertices:
+        x,y,z = vertex.co
+        wave = sin(5*x+3*y+phase) * cos(4*z-3*y+phase)
+        fold = sin(7*z+5*x+phase) * .047
+        vertex.co *= 1 + .14*wave + fold
+    return obj
+
+
+def leaf_cluster(center, spread, phase, material, count, size, name='Leaf spray'):
+    """Model the pointed, folded leaves as one Blender mesh per spray."""
+    verts, faces = [], []
+    for i in range(count):
+        theta = phase+i*2.399
+        radial = spread*(.38+.58*(i%5)/4)
+        x = center[0]+cos(theta)*radial
+        z = center[2]+sin(theta)*radial
+        y = center[1] + (i%4-1.3)*size*.33
+        length = size*(.78+.22*sin(i+phase)**2)
+        dx,dz = cos(theta)*length,sin(theta)*length
+        wx,wz = -sin(theta)*length*.26,cos(theta)*length*.26
+        base = len(verts)
+        verts.extend(coords(p) for p in [
+            (x,y,z),(x+dx*.44+wx,y+length*.23,z+dz*.44+wz),
+            (x+dx,y+length*.11,z+dz),
+            (x+dx*.48-wx,y+length*.26,z+dz*.48-wz),
+            (x+dx*.47,y+length*.35,z+dz*.47),
+            (x+dx*.47,y+length*.19,z+dz*.47),
+        ])
+        for j in range(4):
+            k = (j+1)%4
+            faces.extend(((base+j,base+k,base+4),(base+k,base+j,base+5)))
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], faces)
+    return piece(bpy.data.objects.new(name,mesh), material, name)
+
+
+def flowering_border(center, scale, form, count=7):
+    offsets = [(0,0),(.37,.23),(-.39,.14),(.32,-.35),(-.20,-.39),(0,.48),(-.57,-.13)]
+    for index,(dx,dz) in enumerate(offsets[:count]):
+        x,y,z = center[0]+dx*scale,center[1],center[2]+dz*scale
+        foliage_y = y+scale*(.29+(index%3)*.10)
+        width = scale*(.35 if index < 3 else .25)
+        canopy_volume((x,foliage_y,z),(width,.31*scale,width*.86),
+            plant_tones[(index+form)%len(plant_tones)],1,index+form,'Irregular shrub crown')
+        leaf_cluster((x,foliage_y+.15*scale,z),width*.68,index*2.1,
+            plant_tones[(index+form+1)%len(plant_tones)],5,.19*scale)
+        if form == 2 and index%2 == 0:
+            for bud in range(3):
+                a = bud*2.11 + index
+                stem = (x+cos(a)*.12*scale,foliage_y+.35*scale,z+sin(a)*.14*scale)
+                rod((x,foliage_y,z),stem,.012*scale,plant_tones[0],4,name='Flower stem')
+                orb(stem,(.070*scale,.055*scale,.075*scale),
+                    amber if bud==0 else orange,1,'Marigold bloom')
+
+
+plant_tones = [material(f'Botanical foliage {i}',color,.83)
+               for i,color in enumerate(['355335','426B3A','5F883E','72954C','879F56','294A40'])]
+
+begin('planter')
+box((0,.22,0),(1.39,.44,1.03),concrete,.080,'Cast limestone planter')
+box((0,.426,0),(1.43,.14,1.07),concrete,.042,'Lip with integrated drip edge')
+box((0,.502,0),(1.22,.024,.88),soil,.016,'Mulched planter inset')
+flowering_border((0,.49,0),.78,2)
+
+# Three recognizable silhouettes, rebuilt with distinct branch systems and
+# smaller secondary sprays rather than stacked identical crown volumes.
+for form, (h, width, tilt) in enumerate([(4.7,1.47,.38),(5.5,.94,-.20),(4.9,1.59,.18)]):
     for lod in ('near','far'):
         begin(f'tree-{form}-{lod}')
-        h = [4.1,5.25,5.0][form]
-        rod((0,.03,0),(.12,h*.77,.09),.19,bark,8,tip=.075,name='Tapered branching trunk')
-        amount = 9 if lod == 'near' else 4
-        for n in range(amount):
-            a = n*2.399
-            r = (.43+(.49 if n%2 else .21))*[1.05,.76,1.10][form]
-            y = h*(.63 + (n/amount)*.29)
-            x,z = cos(a)*r,sin(a)*r
-            if lod == 'near':
-                rod((.08,y*.68,.03),(x,y,z),.061,bark,6,tip=.024,name='Secondary branch')
-            orb((x,y,z), (1.10,.83 if form!=1 else 1.01,1.0),
-                leaf[(n+form)%len(leaf)],2 if lod=='near' else 1,'Sculpted crown')
-for form in range(3):
-    begin(f'shrub-{form}')
-    for i in range(5):
-        a = i*2.4
-        orb((.33*cos(a),.28+i*.035,.28*sin(a)),(.45,.38,.43),leaf[(i+form)%4],1,'Layered foliage')
-    if form == 2:
-        for i in range(6):
-            a = i*2.4
-            orb((.39*cos(a),.56+i*.018,.3*sin(a)),(.095,.075,.092),amber,1,'Flower cluster')
+        near = lod == 'near'
+        tapered_bough(
+            [(0,0,0),(.02,.46,0),(tilt*.23,h*.31,.06),(tilt*.82,h*.57,-.06),
+             (tilt,h*.80,0)],
+            [.26,.176,.144,.102,.036],bark,'Rooted, organically tapered trunk',
+        )
+        if near:
+            for index in range(4):
+                a=index*pi/2+.24
+                root=(cos(a)*.43,.021,sin(a)*.40)
+                tapered_bough([root,(root[0]*.5,.079,root[2]*.54),(0,.28,0)],
+                    [.036,.087,.11],bark,'Surface root flare',5)
+        for index in range(10 if near else 5):
+            n = index if near else index*2
+            a = n*2.399 + form*.32
+            spread = (.44+.19*(n%3)) * width
+            if form == 1: spread *= (1 - n*.035)
+            y = h*(.63+n*.030)
+            x,z = tilt*.58 + cos(a)*spread, sin(a)*spread
+            if near:
+                branch_base = (tilt*.28,y*.67,-.03)
+                branch_arc = (x*.47,y*.86,z*.45)
+                tapered_bough([branch_base,branch_arc,(x,y-.16,z)],
+                    [.071,.056,.020],bark,'Forked canopy branch',6)
+                tapered_bough([branch_arc,(x-.19*cos(a+.7),y-.26,z+.18*sin(a+.7))],
+                    [.040,.014],bark,'Secondary canopy twig',5)
+            cluster_radius = width*(.36 + .10*(n%3))
+            cluster_height = [.54,.76,.53][form] + .043*(n%4)
+            canopy_volume((x,y,z),(cluster_radius,cluster_height,cluster_radius*.89),
+                plant_tones[(n+form)%5],2 if near else 1,n*1.41,'Asymmetric crown cluster')
+            if near:
+                for spray in range(3):
+                    wing=a+spray*2.09
+                    leaf_cluster((x+cos(wing)*cluster_radius*.73,y+(spray-1)*.25,z+sin(wing)*cluster_radius*.71),
+                        .29,n*2.7+spray,plant_tones[(n+spray+form+1)%5],6,.24 if form!=1 else .185,
+                        'Individual folded canopy leaves')
+        canopy_volume((tilt,h*.965,.08),(width*.39,.51,width*.43),
+            plant_tones[(form+2)%5],2 if near else 1,form,'Crown apex')
+
+for i in range(3):
+    begin(f'shrub-{i}')
+    flowering_border((0,0,0),1.0,i)
+
 
 begin('gantry')
 for x in (-8.3,8.3):
@@ -382,8 +507,25 @@ for band in ('near','near-shell','mid','far'):
         if idx in (3,4,5):
             box((offset+.32,h+.63,-1.15),(topw*.63,.75,topd*.41),stone[idx],.11,'Setback crown')
         if band=='far':
-            for j in (-1,1):
-                box((offset+j*topw*.5,h*.65,0),(.09,h*.46,topd*.65),glass,.03,'Distance glazing band')
+            # Real sill and glazing meshes retain skyline rhythm at a low cost.
+            column_count = 3 if idx%2 else 4
+            rows = 4 if idx == 0 else 5
+            for sign in (-1,1):
+                face_x = offset+sign*topw*.50
+                face_z = sign*topd*.50
+                for row in range(rows):
+                    floor = podium+(h-podium)*(.36+row)/(rows+.10)
+                    row_h = min(1.47,(h-podium)/rows*.54)
+                    box((face_x+sign*.055,floor-row_h*.59,0),
+                        (.13,.10,topd*.90),concrete,name='Distant sill band')
+                    for column in range(column_count):
+                        z=(column-(column_count-1)/2)*topd/(column_count+.30)
+                        box((face_x+sign*.028,floor,z),
+                            (.075,row_h,topd/(column_count+.30)*.69),
+                            curtain if (row+column*3+idx)%8==0 else glass,name='Distant recessed window')
+                    for x in (-topw*.23,topw*.23):
+                        box((offset+x,floor,face_z+sign*.03),(topw*.25,row_h,.076),
+                            glass,name='Distant end facade window')
             continue
         for sign in (-1,1):
             face = offset+sign*topw/2
@@ -491,11 +633,56 @@ for sign in (-1,1):
         box((sign*9.39,.463,z),(2.6,.01,.037),joint,name='Sidewalk expansion joint')
     box((sign*8.15,.49,0),(.18,.12,18),joint,.013,'Chamfered curb')
 
-begin('station-tactile')
+paving_colors = [material(f'Paving mineral {i}', color, .89) for i,color in enumerate(
+    ['A99C87','BEAE95','B7A58D','C5B59E','9C8D7D','897B6D','B87E63']
+)]
+
+
+def paving_stone(x,z,width,depth,top,mat):
+    k = .016
+    left,right,front,back = x-width/2,x+width/2,z+depth/2,z-depth/2
+    outline = [(left+k,top,front),(right-k,top,front),
+               (right,top,front-k),(right,top,back+k),
+               (right-k,top,back),(left+k,top,back),
+               (left,top,back+k),(left,top,front-k)]
+    name = 'Individual chamfered paving stone'
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata([coords(point) for point in outline], [], [tuple(range(len(outline)))])
+    piece(bpy.data.objects.new(name,mesh), mat, name)
+
+
+begin('station-pavement-detail')
+paving_rng = Random(90)
 for sign in (-1,1):
-    for j in range(36):
-        for x in (6.19,6.29):
-            box((sign*x,.660,(j-17.5)*.50),(.055,.021,.20),gold,name='Raised tactile strip')
+    for center,wide,cols,start_y,stone_len in [(7.21,1.50,3,.655,.84),(9.42,2.52,4,.486,.72)]:
+        stone_width = wide/cols
+        for column in range(cols):
+            x = center+(column-(cols-1)/2)*stone_width
+            z = -9 - (column%2)*stone_len*.5
+            while z < 9:
+                back,front = max(-9,z),min(9,z+stone_len)
+                span=front-back
+                if span > .06:
+                    tone = paving_rng.choices(paving_colors[:6], weights=(21,21,24,17,14,3))[0]
+                    paving_stone(sign*x,(back+front)/2,stone_width-.022,span-.026,start_y,tone)
+                z += stone_len
+    for j in range(25):
+        z=-8.64+.72*j
+        for x in (8.19,10.72):
+            paving_stone(sign*x,z,.16,.688,.476,paving_colors[6 if j%5==1 else 4])
+    for j in range(14):
+        z=-8.35+1.285*j
+        paving_stone(sign*8.01,z,.185,1.254,.654,paving_colors[3])
+    for z in (-6.3,1.54,6.12):
+        box((sign*8.41,.481,z),(.23,.021,.44),iron,.009,'Flushed drainage mouth')
+        for d in (-.148,-.07,0,.071,.149):
+            box((sign*8.41,.495,z+d),(.187,.018,.022),steel,name='Recessed stormwater slot')
+    for j in range(38):
+        x1 = sign*6.244
+        z1 = (j-18.5)*.466
+        for dx in (-.054,.054):
+            paving_stone(x1+dx,z1,.080,.397,.663,amber)
+
 begin('distant-sleeper')
 box((0,0,0),(3,.13,.43),wood,name='Distance timber sleeper')
 begin('catenary')
@@ -621,10 +808,8 @@ def crate(x,y,z,color):
 
 def flower_box(x, z, color, size=1):
     box((x,.26*size,z),(.86*size,.52*size,.55*size),color,.05,'Glazed planter pot')
-    orb((x,.56*size,z),(.40*size,.16*size,.25*size),leaf[1],1,'Planter foliage')
-    for i in (-1,0,1):
-        orb((x+i*.21*size,(.65+(.08 if i==0 else .03))*size,z+.09*size),
-            (.107*size,.098*size,.102*size),amber if i==0 else orange,1,'Marigold bloom')
+    box((x,.524*size,z),(.75*size,.022,.47*size),soil,.013,'Recessed planting soil')
+    flowering_border((x,.49*size,z),size*.55,2,4)
 
 
 for name, color, title in [('coffee', blue, 'ROAST & RAIL'),('market', brick, 'NORTH MARKET')]:
@@ -745,12 +930,9 @@ for x in (-.69,0,.69):
 begin('street-pocket-garden')
 box((0,.14,0),(3.58,.28,1.40),brick,.07,'Raised linear garden')
 box((0,.303,0),(3.42,.055,1.25),soil,.04,'Planting bed')
-for i in range(9):
-    x = (i-4)*.36
-    z = sin(i*1.93)*.33
-    orb((x,.43+(i%3)*.10,z),(.27,.29,.28),leaf[i%4],1,'Mixed border planting')
-    if i % 2:
-        orb((x,.68,z),(.102,.078,.099),amber if i % 3 else orange,1,'Border flower')
+for index in range(3):
+    flowering_border(((index-1)*.92,.30,sin(index*1.93)*.12),
+        .66,(index+1)%3,5)
 for x in (-1.54,1.52):
     rod((x,.31,0),(x,1.09,-.09),.043,bark,6,name='Ornamental stem')
     orb((x,1.10,-.08),(.30,.40,.31),greenery,2,'Ornamental topiary')
@@ -1008,8 +1190,8 @@ for side in (-1,1):
         box((side*5.71,.045,z),(.18,.16,.29),iron,.02,'Edge locator shoe')
         box((side*5.71,.132,z),(.15,.021,.24),white,.008,'Positive track-edge marker')
 
-begin('cloud')
-orb((0,0,0),(1,.78,.92),white,2,'Atmospheric lobe')
+begin('diagnostic-box')
+box((0,0,0),(1,1,1),iron,name='Unit clearance proxy for developer wireframes')
 begin('contact-shadow')
 rod((0,-.002,0),(0,.002,0),1,rubber,24,name='Contact decal')
 begin('landing-ring')
@@ -1020,30 +1202,90 @@ for i in range(24):
 begin('spark')
 orb((0,0,0),(.095,.135,.095),gold_edge,1,'Coin shard')
 
-def export_surface_grain():
-    size = 128
-    tile = Random(26012026)
-    fine = [[tile.random() for _ in range(size)] for _ in range(size)]
-    large = [[tile.random() for _ in range(16)] for _ in range(16)]
+SURFACE_TILES = ('mineral', 'brick', 'paint', 'steel', 'fabric', 'rubber', 'organic', 'glass')
+TILE_SIZE, TILE_BORDER = 128, 8
 
-    def sample(x, y):
-        i, j = x//8, y//8
-        u, v = (x%8)/8, (y%8)/8
-        u, v = u*u*(3-2*u), v*v*(3-2*v)
-        a = large[j][i]*(1-u) + large[j][(i+1)%16]*u
-        b = large[(j+1)%16][i]*(1-u) + large[(j+1)%16][(i+1)%16]*u
-        return a*(1-v)+b*v
 
+def smoothstep(start, end, value):
+    u = min(1, max(0, (value-start)/(end-start)))
+    return u*u*(3-2*u)
+
+
+def periodic_noise(seed, across, high=None):
+    rng = Random(seed)
+    if high is None:
+        high = across
+    grid = [[rng.random() for _ in range(across)] for _ in range(high)]
+
+    def sample(u, v):
+        fx, fy = (u%1)*across, (v%1)*high
+        x, y = int(fx), int(fy)
+        tx, ty = fx-x, fy-y
+        tx, ty = tx*tx*(3-2*tx), ty*ty*(3-2*ty)
+        a = grid[y][x]*(1-tx) + grid[y][(x+1)%across]*tx
+        b = grid[(y+1)%high][x]*(1-tx) + grid[(y+1)%high][(x+1)%across]*tx
+        return a*(1-ty)+b*ty
+
+    return sample
+
+
+def bake_surface_atlas():
+    """RGB channels hold luminance variation, roughness variation and relief."""
+    low = periodic_noise(201, 5)
+    middle = periodic_noise(88, 18)
+    grain = periodic_noise(11, 64)
+    brushing = periodic_noise(39, 68, 6)
+    wood = periodic_noise(38, 22, 4)
+    specks = periodic_noise(50, 36)
     pixels = []
-    for y in range(size):
-        for x in range(size):
-            coarse = sample(x,y)
-            grain = fine[y][x]
-            aggregate = .58 + (coarse-.5)*.32 + (grain-.5)*.44
-            brushing = .53 + (fine[y][x//16]-.5)*.27 + (grain-.5)*.22
-            textile = .55 + .15*cos(x*pi/2)*cos(y*pi/2) + (grain-.5)*.14
-            pixels.extend((aggregate, brushing, textile, 1))
-    write_texture('Seamless material grain', 'transit-surface.png', size, size, pixels)
+    inner = TILE_SIZE-2*TILE_BORDER
+    for py in range(TILE_SIZE*2):
+        for px in range(TILE_SIZE*4):
+            kind = SURFACE_TILES[(py//TILE_SIZE)*4+px//TILE_SIZE]
+            u = (px%TILE_SIZE-TILE_BORDER)/inner
+            v = (py%TILE_SIZE-TILE_BORDER)/inner
+            cloud, mottling, grit = low(u,v)-.5, middle(u,v)-.5, grain(u,v)-.5
+            pores = smoothstep(.60,.83,specks(u,v))
+            if kind == 'mineral':
+                albedo = .5 + cloud*.54 + mottling*.37 + grit*.12 - pores*.21
+                rough = .5 + cloud*.36 + pores*.16
+                relief = .5 + mottling*.39 + grit*.17 - pores*.32
+            elif kind == 'brick':
+                dragged = wood(u,v)-.5
+                albedo = .5 + cloud*.45 + dragged*.27 + mottling*.25 - pores*.19
+                rough = .5 + mottling*.27 - pores*.16
+                relief = .5 + dragged*.31 + grit*.15 - pores*.26
+            elif kind == 'paint':
+                chips = smoothstep(.71,.91,specks(u,v)) * smoothstep(.43,.64,low(u,v))
+                albedo = .5 + cloud*.31 + mottling*.13 - chips*.42
+                rough = .5 + cloud*.23 + grit*.11 + chips*.32
+                relief = .5 + grit*.05 - chips*.29
+            elif kind == 'steel':
+                brushes = brushing(u,v)-.5
+                albedo = .5 + brushes*.31 + cloud*.24 - pores*.12
+                rough = .5 + brushes*.43 - grit*.13
+                relief = .5 + brushes*.12 - pores*.11
+            elif kind == 'fabric':
+                weave = sin(u*pi*52)*sin(v*pi*52)
+                albedo = .5 + weave*.14 + cloud*.25 + mottling*.12
+                rough = .5 + weave*.11 + grit*.11
+                relief = .5 + weave*.22 + grit*.09
+            elif kind == 'rubber':
+                albedo = .5 + cloud*.18 + grit*.16 - pores*.10
+                rough = .5 + mottling*.27
+                relief = .5 + mottling*.17 + grit*.15 - pores*.23
+            elif kind == 'organic':
+                dragged = wood(u,v)-.5
+                albedo = .5 + cloud*.32 + mottling*.30 + dragged*.38
+                rough = .5 + dragged*.28 + mottling*.12
+                relief = .5 + dragged*.31 + grit*.11
+            else:
+                runoff = brushing(u,v)-.5
+                albedo = .5 + cloud*.12 + runoff*.12
+                rough = .5 + cloud*.25 + runoff*.27
+                relief = .5
+            pixels.extend((albedo, rough, relief, 1))
+    return write_texture('North Quay surface atlas', 'transit-surface.png', TILE_SIZE*4, TILE_SIZE*2, pixels)
 
 
 def write_texture(name, filename, width, height, pixels):
@@ -1055,15 +1297,149 @@ def write_texture(name, filename, width, height, pixels):
     image.save()
     image.pack()
     image.use_fake_user = True
+    image.filepath_raw = '//../public/assets/'+filename
+    return image
+
+
+def surface_kind(name):
+    if any(key in name for key in ('brick', 'clay', 'Grout')):
+        return 'brick'
+    if any(key in name for key in ('concrete', 'mineral', 'paving', 'Paving', 'Crushed stone', 'substrate')):
+        return 'mineral'
+    if any(key in name for key in ('laminated glass', 'Glazing', 'signal lens', 'Brake lamp')):
+        return 'glass'
+    if any(key in name for key in ('steel', 'minted')):
+        return 'steel'
+    if any(key in name for key in ('textile', 'canvas', 'ripstop', 'linen')):
+        return 'fabric'
+    if any(key in name for key in ('rubber', 'skin', 'hair')):
+        return 'rubber'
+    if any(key in name for key in ('Canopy', 'Botanical', 'bark', 'foliage', 'wood')):
+        return 'organic'
+    return 'paint'
+
+
+def dominant_surface_projection():
+    group = bpy.data.node_groups.new('North Quay surface projection', 'ShaderNodeTree')
+    group.interface.new_socket(name='Coordinates', in_out='OUTPUT', socket_type='NodeSocketVector')
+    surface = group.nodes.new('ShaderNodeNewGeometry')
+    position = group.nodes.new('ShaderNodeSeparateXYZ')
+    group.links.new(surface.outputs['Position'], position.inputs[0])
+    absolute = group.nodes.new('ShaderNodeVectorMath')
+    absolute.operation = 'ABSOLUTE'
+    group.links.new(surface.outputs['Normal'], absolute.inputs[0])
+    normals = group.nodes.new('ShaderNodeSeparateXYZ')
+    group.links.new(absolute.outputs[0], normals.inputs[0])
+
+    def vector(first, second):
+        node = group.nodes.new('ShaderNodeCombineXYZ')
+        group.links.new(position.outputs[first], node.inputs[0])
+        group.links.new(position.outputs[second], node.inputs[1])
+        return node.outputs[0]
+
+    def compare(first, second, operation):
+        node = group.nodes.new('ShaderNodeMath')
+        node.operation = operation
+        group.links.new(first, node.inputs[0])
+        group.links.new(second, node.inputs[1])
+        return node.outputs[0]
+
+    def pick(factor, first, second):
+        node = group.nodes.new('ShaderNodeMixRGB')
+        group.links.new(factor, node.inputs[0])
+        group.links.new(first, node.inputs[1])
+        group.links.new(second, node.inputs[2])
+        return node.outputs[0]
+
+    front_on = compare(normals.outputs['X'], normals.outputs['Y'], 'GREATER_THAN')
+    strongest_side = compare(normals.outputs['X'], normals.outputs['Y'], 'MAXIMUM')
+    top = compare(normals.outputs['Z'], strongest_side, 'GREATER_THAN')
+    upright = pick(front_on, vector('X','Z'), vector('Y','Z'))
+    result = group.nodes.new('NodeGroupOutput')
+    group.links.new(pick(top, upright, vector('X','Y')), result.inputs['Coordinates'])
+    return group
+
+
+def attach_blender_materials(atlas):
+    """Match the in-game appearance on Blender's editable material slots."""
+    item_shaders = []
+    projection = dominant_surface_projection()
+    for mat in bpy.data.materials:
+        if not mat.use_nodes:
+            continue
+        tree = mat.node_tree
+        base = next(node for node in tree.nodes if node.type == 'BSDF_PRINCIPLED')
+        index = SURFACE_TILES.index(surface_kind(mat.name))
+        mat['surfaceTile'] = index
+        values = {key: base.inputs[key].default_value
+                  for key in ('Roughness', 'Metallic')}
+        rgb = tuple(base.inputs['Base Color'].default_value)
+        material_detail = tree.nodes.new('ShaderNodeTexImage')
+        material_detail.label = 'North Quay material atlas'
+        material_detail.image = atlas
+        material_detail.projection = 'FLAT'
+        material_detail.interpolation = 'Linear'
+        project = tree.nodes.new('ShaderNodeGroup')
+        project.node_tree = projection
+        split = tree.nodes.new('ShaderNodeSeparateXYZ')
+        combine = tree.nodes.new('ShaderNodeCombineXYZ')
+        tree.links.new(project.outputs['Coordinates'], split.inputs[0])
+        axes = ('X','Y')
+        for component, extent, column in zip(axes, (4,2), (index%4,index//4)):
+            scale = tree.nodes.new('ShaderNodeMath')
+            scale.operation = 'MULTIPLY'
+            scale.inputs[1].default_value = 1.15 if index < 2 else 2.3 if index == 4 else 1.65
+            tree.links.new(split.outputs[component], scale.inputs[0])
+            modulo = tree.nodes.new('ShaderNodeMath')
+            modulo.operation = 'FRACT'
+            tree.links.new(scale.outputs[0], modulo.inputs[0])
+            remap = tree.nodes.new('ShaderNodeMath')
+            remap.operation = 'MULTIPLY_ADD'
+            remap.inputs[1].default_value = (TILE_SIZE-2*TILE_BORDER)/(extent*TILE_SIZE)
+            remap.inputs[2].default_value = (TILE_BORDER+column*TILE_SIZE)/(extent*TILE_SIZE)
+            tree.links.new(modulo.outputs[0], remap.inputs[0])
+            tree.links.new(remap.outputs[0], combine.inputs[component])
+        tree.links.new(combine.outputs[0], material_detail.inputs['Vector'])
+        channels = tree.nodes.new('ShaderNodeSeparateColor')
+        tree.links.new(material_detail.outputs['Color'], channels.inputs[0])
+        tone = tree.nodes.new('ShaderNodeMath')
+        tone.operation = 'MULTIPLY_ADD'
+        tone.inputs[1].default_value, tone.inputs[2].default_value = .64, .68
+        tree.links.new(channels.outputs['Red'], tone.inputs[0])
+        color = tree.nodes.new('ShaderNodeMixRGB')
+        color.blend_type = 'MULTIPLY'
+        color.inputs[0].default_value, color.inputs[1].default_value = 1, rgb
+        tree.links.new(tone.outputs[0], color.inputs[2])
+        tree.links.new(color.outputs[0], base.inputs['Base Color'])
+        gloss = tree.nodes.new('ShaderNodeMath')
+        gloss.operation = 'MULTIPLY_ADD'
+        gloss.inputs[1].default_value, gloss.inputs[2].default_value = .22, values['Roughness']-.11
+        tree.links.new(channels.outputs['Green'], gloss.inputs[0])
+        tree.links.new(gloss.outputs[0], base.inputs['Roughness'])
+        if index != SURFACE_TILES.index('glass'):
+            bump = tree.nodes.new('ShaderNodeBump')
+            bump.inputs['Strength'].default_value = .24
+            bump.inputs['Distance'].default_value = .017
+            tree.links.new(channels.outputs['Blue'], bump.inputs['Height'])
+            tree.links.new(bump.outputs[0], base.inputs['Normal'])
+        item_shaders.append((tree,base))
+
+    return item_shaders
 
 
 def bake_atmosphere():
-    width, height = 128, 64
-    fog = (0.78, 0.87, 0.88)
-    zenith = (0.15, 0.38, 0.60)
-    low_sky = (0.40, 0.65, 0.76)
-    station = (.23,.27,.25)
-    warm = (.99,.81,.56)
+    width, height = 768, 384
+    fog, zenith = (.68,.75,.80), (.075,.285,.49)
+    low_sky, ground = (.24,.53,.73), (.25,.23,.22)
+    peach, warm_white = (.96,.71,.50), (1.0,.91,.76)
+    fine = periodic_noise(326, 77, 36)
+    billows = periodic_noise(140, 21, 17)
+    cloud_mass = periodic_noise(166, 12, 9)
+    banks = (
+        (.156,.599,.082,.026,.55), (.304,.612,.063,.029,.66),
+        (.398,.562,.108,.020,.48), (.745,.619,.13,.021,.5),
+        (.962,.560,.22,.022,.28),
+    )
 
     def mix(first, second, amount):
         return tuple(a * (1-amount) + b*amount for a,b in zip(first,second))
@@ -1071,25 +1447,41 @@ def bake_atmosphere():
     panorama, lighting = [], []
     for y in range(height):
         v = (y+.5)/height
-        height_factor = max(0, min(1, (v-.5)*8))
-        reflected = mix(station, fog, min(1,v*2)) if v < .5 else mix(fog, zenith, height_factor*.72)
-        high = mix(fog, low_sky, height_factor)
-        high = mix(high, zenith, max(0,(v-.60)/.4)**.65)
+        height_factor = smoothstep(.5,.615,v)
+        reflected = mix(ground, fog, smoothstep(.06,.52,v)) if v < .5 else mix(fog, zenith, height_factor*.7)
+        high = mix(mix(fog, low_sky, height_factor),zenith,smoothstep(.57,.98,v))
         for x in range(width):
             angle = x/width
-            azimuth = abs(angle-.92)
+            azimuth = abs(angle-.59)
             azimuth = min(azimuth,1-azimuth)
-            glow = exp(-(azimuth**2/.013+(v-.61)**2/.015))
-            sky = mix(high,warm,glow*.23*height_factor)
-            reflected_color = mix(reflected,warm,glow*.48)
+            glow = exp(-(azimuth**2/.056+(v-.55)**2/.020))
+            sky = mix(high,peach,glow*(1-height_factor)*.47)
+            if .514 < v < .717:
+                flow = sin(angle*pi*10+.68)*.015
+                mass = cloud_mass(angle+.036,v*1.72+flow)
+                texture = billows(angle,v*1.56+flow)
+                grain = fine(angle+.08,v*2.15+flow)
+                envelope = 0
+                for center, altitude, width_u, width_v, opacity in banks:
+                    dx = abs(angle-center)
+                    dx = min(dx,1-dx)
+                    envelope += exp(-((dx/width_u)**2 + ((v-altitude)/width_v)**2))*opacity
+                opacity = smoothstep(.22,.62, envelope*(.49+mass*.45+texture*.31+grain*.08))
+                highlight = smoothstep(.28,.77,texture*.65 + smoothstep(.52,.67,v)*.38)
+                tone = mix((.52,.59,.68), warm_white, highlight*.74+glow*.23)
+                sky = mix(sky,tone,opacity*.84)
             panorama.extend((*[linear(c) for c in sky],1))
-            lighting.extend((*[linear(c) for c in reflected_color],1))
-    write_texture('Station afternoon panorama', 'transit-sky.png', width, height, panorama)
-    write_texture('Station afternoon reflection', 'transit-reflection.png', width, height, lighting)
+            if x%4==0 and y%4==0:
+                specular = exp(-(azimuth**2/.0039+(v-.624)**2/.004))
+                reflection = mix(reflected,warm_white,specular*.74+glow*.16)
+                lighting.extend((*[linear(c) for c in reflection],1))
+    write_texture('North Quay late-afternoon sky', 'transit-sky.png', width, height, panorama)
+    write_texture('North Quay late-afternoon reflection', 'transit-reflection.png', width//4, height//4, lighting)
 
 
-export_surface_grain()
+atlas = bake_surface_atlas()
 bake_atmosphere()
+blender_materials = attach_blender_materials(atlas)
 
 
 def arrange_authoring_view():
@@ -1114,11 +1506,27 @@ def arrange_authoring_view():
 arrange_authoring_view()
 bpy.context.preferences.filepaths.save_version = 0
 bpy.ops.wm.save_as_mainfile(filepath=str(ROOT/'art'/'motion-rush-transit.blend'), compress=True)
+# Keep the atlas shader in the editable .blend. The web renderer applies the
+# same maps after combining primitives, so export only the base PBR values.
+for tree, shader in blender_materials:
+    for key in ('Base Color', 'Roughness', 'Normal'):
+        for link in list(shader.inputs[key].links):
+            tree.links.remove(link)
 for name in assets:
     bpy.data.objects[name].location = (0,0,0)
 bpy.context.view_layer.update()
+glb = ROOT/'public'/'assets'/'motion-rush-transit.glb'
 bpy.ops.export_scene.gltf(
-    filepath=str(ROOT/'public'/'assets'/'motion-rush-transit.glb'),
-    export_format='GLB', export_apply=True, export_materials='EXPORT',
+    filepath=str(glb),
+    export_format='GLB', export_apply=True, export_materials='EXPORT', export_extras=True,
     export_texcoords=False, export_normals=True, export_cameras=False, export_lights=False,
 )
+
+# Blender's exporter omits custom properties on some evaluated material copies.
+# Write the atlas slots from the authored materials before packing the GLB.
+def set_surface_extras(document):
+    for material in document['materials']:
+        material.setdefault('extras', {})['surfaceTile'] = SURFACE_TILES.index(surface_kind(material['name']))
+
+
+rewrite_glb(glb, glb, set_surface_extras)

@@ -84,3 +84,22 @@ npm run build
 
 The Blender generator replaces its output when run again. For hand edits,
 retain the named collection roots and their local origins when exporting.
+
+## North Quay lighting and materials
+
+The pre-lighting checkpoint is `motion-rush-2026-12-01-pre-lighting` at
+`f8207c5b1269e973c9d813b51f85e4354be56c9d`. Inspect it locally with
+`git switch --detach motion-rush-2026-12-01-pre-lighting`.
+
+The Blender source keeps the procedural surface projection, material nodes,
+and three packed images. The exported surface atlas contains eight periodic
+material tiles with colour variation, roughness and height in RGB. Each
+exported glTF material carries its tile index. The engine batches the models
+and projects that same atlas in a single material to preserve instancing and
+the existing geometry budget.
+
+Each tree silhouette has a detailed near model and a separate distant model.
+Shrubs, planted pots, individually shaped paving stones, drainage slots,
+tactile markers and diagnostic clearance boxes are authored in Blender
+and imported from the same GLB. The renderer only places and batches the
+paving over the original platform footprint.

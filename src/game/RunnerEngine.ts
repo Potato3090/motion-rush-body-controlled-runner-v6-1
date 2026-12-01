@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { TransitModels, type TransitPlacement } from './transitModels'
+import { SURFACE_TILE_ATTRIBUTE, TransitModels, type TransitPlacement } from './transitModels'
 import type { CameraViewMode } from './presentationSettings'
 import type { GameSnapshot, GameStatus, RunnerAction, RunnerLane } from './types'
 import {
@@ -327,30 +327,32 @@ const PROPORTIONS = {
 const PLAYER_VISUAL_HEIGHT = PLAYER_CHARACTER.visualHeight
 
 const TONAL_OUTPUT = {
-  exposure: 0.70,
-  hemisphereIntensity: 1.45,
-  directionalIntensity: 3.35,
+  exposure: 0.71,
+  hemisphereIntensity: 0.83,
+  directionalIntensity: 3.52,
+  rimIntensity: 0.20,
 } as const
 
-// Stage 5 lighting is intentionally independent from the locked Stage 4 tonal output.
-// The fixed corridor-centered frustum stays stable while the world streams past the player.
+// A corridor-centered shadow frustum stays stable while the world recycles.
 const LIGHTING_SHADOWS = {
-  keyPosition: [-20, 22, 10] as const,
-  keyTarget: [0, 0, -8] as const,
-  mapSize: 1024,
+  keyPosition: [24, 17, 15] as const,
+  keyTarget: [0, 0, -10] as const,
+  mobileMapSize: 1024,
+  desktopMapSize: 2048,
+  radius: 2.1,
   camera: {
-    left: -23,
-    right: 18,
-    top: 20,
-    bottom: -12,
+    left: -26,
+    right: 25,
+    top: 25,
+    bottom: -18,
     near: 1,
     far: 70,
   },
   bias: -0.00012,
-  normalBias: 0.028,
+  normalBias: 0.018,
   sceneryCasterNearZ: -30,
   sceneryCasterFarZ: 20,
-  contactShadowOpacity: 0.2,
+  contactShadowOpacity: 0.29,
 } as const
 
 // Stage 6 keeps color authorship centralized while preserving the existing merged
@@ -360,10 +362,7 @@ const WORLD_PALETTE = {
   sky: {
     top: 0x1f82cb,
     middle: 0x55b8e7,
-    horizon: 0xc4e4f1,
-    cloudHighlight: 0xf5f7f2,
-    cloudBody: 0xe5eff0,
-    cloudUnderside: 0xcbdde2,
+    horizon: 0xb1bdc8,
     skyline: [0x708ca4, 0x7894a7, 0x74899a, 0x849baa] as const,
     tunnel: 0x496c82,
   },
@@ -471,51 +470,6 @@ const ATMOSPHERE = {
   fogFar: Math.min(CAMERA_FAR * 0.62, Math.abs(CITY_DEPTH.visibility.farBackCullZ) * 1.15),
 } as const
 
-type CloudTone = 'highlight' | 'body' | 'underside'
-type CloudLobe = readonly [x: number, y: number, z: number, sx: number, sy: number, sz: number, tone: CloudTone]
-
-const CLOUD_FAMILIES = {
-  small: [
-    [-0.92, 0.0, 0.0, 1.18, 0.66, 0.72, 'body'],
-    [0.28, 0.04, -0.04, 1.04, 0.62, 0.68, 'body'],
-    [-0.18, 0.5, 0.0, 0.88, 0.78, 0.7, 'highlight'],
-    [-0.12, -0.3, 0.08, 1.34, 0.42, 0.72, 'underside'],
-  ],
-  medium: [
-    [-1.5, -0.03, 0.0, 1.42, 0.68, 0.78, 'body'],
-    [-0.24, 0.08, -0.08, 1.5, 0.82, 0.86, 'body'],
-    [1.15, 0.0, 0.06, 1.28, 0.64, 0.74, 'body'],
-    [-0.72, 0.67, -0.04, 1.0, 0.98, 0.8, 'highlight'],
-    [0.45, 0.62, 0.02, 0.92, 0.9, 0.76, 'highlight'],
-    [-0.12, -0.42, 0.13, 2.18, 0.43, 0.9, 'underside'],
-  ],
-  bank: [
-    [-2.25, -0.02, 0.12, 1.72, 0.72, 0.86, 'body'],
-    [-0.78, 0.14, 0.0, 1.82, 0.88, 0.96, 'body'],
-    [0.85, 0.08, -0.08, 1.68, 0.78, 0.9, 'body'],
-    [2.18, -0.08, 0.08, 1.35, 0.62, 0.8, 'body'],
-    [-1.25, 0.8, -0.08, 1.14, 1.08, 0.9, 'highlight'],
-    [0.25, 0.92, 0.0, 1.3, 1.14, 0.98, 'highlight'],
-    [1.42, 0.58, 0.03, 0.96, 0.88, 0.82, 'highlight'],
-    [-0.05, -0.48, 0.2, 3.22, 0.48, 1.02, 'underside'],
-  ],
-} as const satisfies Record<string, readonly CloudLobe[]>
-
-const CLOUD_PLACEMENTS = [
-  { family: 'small', position: [-18.5, 29, -70], scale: 2.15, rotation: 0.08 },
-  { family: 'medium', position: [23, 31.5, -84], scale: 2.25, rotation: -0.08 },
-  { family: 'small', position: [43, 31, -178], scale: 2.25, rotation: 0.12 },
-  { family: 'medium', position: [-43, 28, -166], scale: 2.4, rotation: -0.1 },
-  { family: 'small', position: [25, 19.5, -202], scale: 1.8, rotation: -0.04 },
-  { family: 'bank', position: [-59, 20.5, -244], scale: 2.65, rotation: 0.06 },
-  { family: 'bank', position: [62, 22.5, -258], scale: 2.5, rotation: -0.07 },
-] as const satisfies readonly {
-  family: keyof typeof CLOUD_FAMILIES
-  position: readonly [number, number, number]
-  scale: number
-  rotation: number
-}[]
-
 const TRAIN_PALETTES = [
   {
     primary: 0xc89b35, secondary: 0x356b99, trim: 0xe9e6dc, roof: 0x405866,
@@ -558,24 +512,38 @@ interface CityDepthRuntimeLayer {
   activeCount: number
 }
 
-function createWorldSurfaceMaterial(grain: THREE.Texture) {
-  const worldMaterial = new THREE.MeshStandardMaterial({
+function createWorldSurfaceMaterial(atlas: THREE.Texture) {
+  const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 1,
     metalness: 0,
-    envMapIntensity: 0.82,
+    envMapIntensity: 0.75,
   })
-  worldMaterial.name = 'stage-11-world-surface-families'
-  worldMaterial.onBeforeCompile = (shader) => {
-    shader.uniforms.surfaceGrain = { value: grain }
+  material.name = 'North Quay surface materials'
+  const varyings = `
+    varying vec4 vMaterialResponse;
+    varying float vSurfaceTile;
+    varying vec3 vSurfacePoint;
+    varying vec3 vSurfaceNormal;
+  `
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.surfaceAtlas = { value: atlas }
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        `#include <common>\nattribute vec4 ${MATERIAL_RESPONSE_ATTRIBUTE};\nvarying vec4 vMaterialResponse;\nvarying vec3 vSurfacePoint;\nvarying vec3 vSurfaceNormal;`,
+        `#include <common>
+         attribute vec4 ${MATERIAL_RESPONSE_ATTRIBUTE};
+         attribute float ${SURFACE_TILE_ATTRIBUTE};
+         ${varyings}`,
       )
       .replace(
         '#include <begin_vertex>',
-        `#include <begin_vertex>\nvSurfacePoint = position;\nvSurfaceNormal = normal;\nvMaterialResponse = ${MATERIAL_RESPONSE_ATTRIBUTE};\nvMaterialResponse.z *= ${MATERIAL_ENVIRONMENT_RESPONSE_MAX.toFixed(1)};`,
+        `#include <begin_vertex>
+         vSurfacePoint = position;
+         vSurfaceNormal = normal;
+         vSurfaceTile = ${SURFACE_TILE_ATTRIBUTE};
+         vMaterialResponse = ${MATERIAL_RESPONSE_ATTRIBUTE};
+         vMaterialResponse.z *= ${MATERIAL_ENVIRONMENT_RESPONSE_MAX.toFixed(1)};`,
       )
 
     const familyLights = THREE.ShaderChunk.lights_fragment_maps
@@ -589,35 +557,52 @@ function createWorldSurfaceMaterial(grain: THREE.Texture) {
       )
 
     shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        '#include <common>\nvarying vec4 vMaterialResponse;\nvarying vec3 vSurfacePoint;\nvarying vec3 vSurfaceNormal;\nuniform sampler2D surfaceGrain;',
-      )
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
+      .replace('#include <common>', `#include <common>
+        ${varyings}
+        uniform sampler2D surfaceAtlas;
+      `)
+      .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 axis = abs(normalize(vSurfaceNormal));
         vec2 surfaceUv = axis.y > max(axis.x, axis.z) ? vSurfacePoint.xz
           : axis.x > axis.z ? vSurfacePoint.zy : vSurfacePoint.xy;
-        vec3 grain = texture2D(surfaceGrain, surfaceUv * 1.6).rgb;
-        float textureStrength = 1.0 - smoothstep(13.0, 57.0, vViewPosition.z);
-        float grainValue = mix(mix(grain.r, grain.b, smoothstep(0.82, 0.96, vMaterialResponse.x)),
-          grain.g, vMaterialResponse.y);
-        diffuseColor.rgb *= 1.0 + (grainValue - 0.55) * 0.34 * textureStrength;
-        totalEmissiveRadiance += diffuseColor.rgb * vMaterialResponse.w;`,
-      )
+        // Eight 128 px tiles contain an 8 px repeating gutter at each edge.
+        // Explicit gradients stay continuous across the UV wrap.
+        float tile = floor(vSurfaceTile + 0.5);
+        vec2 tileOffset = vec2(mod(tile, 4.0), floor(tile * 0.25));
+        vec2 atlasSize = vec2(512.0, 256.0);
+        float tileFrequency = tile < 2.0 ? 1.15 : tile == 4.0 ? 2.3 : 1.65;
+        vec2 rawUv = surfaceUv * tileFrequency;
+        vec2 atlasScale = vec2(112.0) / atlasSize;
+        vec2 atlasUv = (tileOffset * 128.0 + 8.0) / atlasSize + fract(rawUv) * atlasScale;
+        vec3 detail = textureGrad(surfaceAtlas, atlasUv,
+          dFdx(rawUv) * atlasScale, dFdy(rawUv) * atlasScale).rgb;
+        float closeDetail = 1.0 - smoothstep(13.0, 60.0, vViewPosition.z);
+        float surfaceStrength = tile < 2.0 ? 0.72 : (tile == 7.0 ? 0.24 : 0.51);
+        diffuseColor.rgb *= 1.0 + (detail.r - 0.5) * surfaceStrength * closeDetail;
+        float surfaceLuminance = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+        diffuseColor.rgb = clamp(mix(vec3(surfaceLuminance), diffuseColor.rgb, 1.08), 0.0, 1.0);
+        totalEmissiveRadiance += diffuseColor.rgb * vMaterialResponse.w;
+      `)
       .replace(
         'float roughnessFactor = roughness;',
-        'float roughnessFactor = vMaterialResponse.x;',
+        'float roughnessFactor = clamp(vMaterialResponse.x + (detail.g - 0.5) * 0.23 * closeDetail, 0.07, 1.0);',
       )
-      .replace(
-        'float metalnessFactor = metalness;',
-        'float metalnessFactor = vMaterialResponse.y;',
-      )
+      .replace('float metalnessFactor = metalness;', 'float metalnessFactor = vMaterialResponse.y;')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        // Height changes affect reflected light without adding another texture or draw call.
+        float microHeight = (detail.b - 0.5) * 0.015 * closeDetail;
+        vec3 sigmaX = dFdx(-vViewPosition);
+        vec3 sigmaY = dFdy(-vViewPosition);
+        vec3 gradientX = cross(sigmaY, normal);
+        vec3 gradientY = cross(normal, sigmaX);
+        float basis = dot(sigmaX, gradientX);
+        vec3 perturb = dFdx(microHeight) * gradientX + dFdy(microHeight) * gradientY;
+        normal = normalize(max(abs(basis), 1e-8) * normal - sign(basis) * perturb);
+      `)
       .replace('#include <lights_fragment_maps>', familyLights)
   }
-  worldMaterial.customProgramCacheKey = () => 'motion-rush-transit-surface-v1'
-  return worldMaterial
+  material.customProgramCacheKey = () => 'north-quay-material-atlas-v1'
+  return material
 }
 
 function flatMaterial(color: number, opacity = 1) {
@@ -634,6 +619,7 @@ export class RunnerEngine {
   private readonly container: HTMLElement
   private readonly options: RunnerEngineOptions
   private readonly renderer: THREE.WebGLRenderer
+  private readonly shadowMapSize: number
   private readonly scene = new THREE.Scene()
   private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, CAMERA_FAR)
   private readonly clock = new THREE.Clock()
@@ -784,9 +770,10 @@ export class RunnerEngine {
   constructor(container: HTMLElement, options: RunnerEngineOptions, private readonly models: TransitModels) {
     this.container = container
     this.options = options
-    this.cityMaterial = createWorldSurfaceMaterial(this.models.surfaceGrain)
+    this.cityMaterial = createWorldSurfaceMaterial(this.models.surfaceAtlas)
     const mobileViewport = window.matchMedia('(pointer: coarse)').matches || Math.min(window.innerWidth, window.innerHeight) <= 768
     const highDensityMobile = mobileViewport && window.devicePixelRatio > 1.4
+    this.shadowMapSize = mobileViewport ? LIGHTING_SHADOWS.mobileMapSize : LIGHTING_SHADOWS.desktopMapSize
     this.renderer = new THREE.WebGLRenderer({
       antialias: !highDensityMobile,
       alpha: false,
@@ -794,7 +781,7 @@ export class RunnerEngine {
     })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobileViewport ? 1.25 : 1.5))
     this.renderer.shadowMap.enabled = true
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    this.renderer.shadowMap.type = THREE.PCFShadowMap
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = TONAL_OUTPUT.exposure
@@ -992,17 +979,18 @@ export class RunnerEngine {
     )
 
     const hemisphere = new THREE.HemisphereLight(
-      0xeafaff,
-      0x6c7764,
+      0xd3e7ff,
+      0x927c69,
       TONAL_OUTPUT.hemisphereIntensity,
     )
     this.scene.add(hemisphere)
 
-    const sun = new THREE.DirectionalLight(0xfff0c5, TONAL_OUTPUT.directionalIntensity)
+    const sun = new THREE.DirectionalLight(0xffcca2, TONAL_OUTPUT.directionalIntensity)
     sun.position.set(...LIGHTING_SHADOWS.keyPosition)
     sun.target.position.set(...LIGHTING_SHADOWS.keyTarget)
     sun.castShadow = true
-    sun.shadow.mapSize.set(LIGHTING_SHADOWS.mapSize, LIGHTING_SHADOWS.mapSize)
+    sun.shadow.mapSize.set(this.shadowMapSize, this.shadowMapSize)
+    sun.shadow.radius = LIGHTING_SHADOWS.radius
     sun.shadow.camera.left = LIGHTING_SHADOWS.camera.left
     sun.shadow.camera.right = LIGHTING_SHADOWS.camera.right
     sun.shadow.camera.top = LIGHTING_SHADOWS.camera.top
@@ -1012,7 +1000,9 @@ export class RunnerEngine {
     sun.shadow.bias = LIGHTING_SHADOWS.bias
     sun.shadow.normalBias = LIGHTING_SHADOWS.normalBias
     sun.shadow.camera.updateProjectionMatrix()
-    this.scene.add(sun, sun.target)
+    const rim = new THREE.DirectionalLight(0x9abefa, TONAL_OUTPUT.rimIntensity)
+    rim.position.set(-11, 12, -30)
+    this.scene.add(sun, sun.target, rim)
 
     this.createSkyline()
 
@@ -1124,85 +1114,6 @@ export class RunnerEngine {
   }
 
   private createSkyline() {
-    const cloudGeometry = this.models.compose([{ asset: 'cloud' }])
-    cloudGeometry.name = 'stage-24-shared-cloud-lobe'
-    const cloudMaterials: Record<CloudTone, THREE.MeshBasicMaterial> = {
-      highlight: new THREE.MeshBasicMaterial({
-        color: WORLD_PALETTE.sky.cloudHighlight,
-        fog: true,
-        depthTest: true,
-        depthWrite: true,
-      }),
-      body: new THREE.MeshBasicMaterial({
-        color: WORLD_PALETTE.sky.cloudBody,
-        fog: true,
-        depthTest: true,
-        depthWrite: true,
-      }),
-      underside: new THREE.MeshBasicMaterial({
-        color: WORLD_PALETTE.sky.cloudUnderside,
-        fog: true,
-        depthTest: true,
-        depthWrite: true,
-      }),
-    }
-    const toneCounts: Record<CloudTone, number> = { highlight: 0, body: 0, underside: 0 }
-    for (const placement of CLOUD_PLACEMENTS) {
-      for (const lobe of CLOUD_FAMILIES[placement.family]) toneCounts[lobe[6]] += 1
-    }
-
-    const createCloudMesh = (tone: CloudTone) => {
-      const mesh = new THREE.InstancedMesh(cloudGeometry, cloudMaterials[tone], toneCounts[tone])
-      mesh.name = `stage-24-cloud-${tone}-instances`
-      mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage)
-      mesh.castShadow = false
-      mesh.receiveShadow = false
-      // Static atmosphere spans a deliberately wide composition; explicit
-      // no-cull avoids portrait/fullscreen changes clipping side cloud banks.
-      mesh.frustumCulled = false
-      return mesh
-    }
-    const cloudMeshes: Record<CloudTone, THREE.InstancedMesh> = {
-      highlight: createCloudMesh('highlight'),
-      body: createCloudMesh('body'),
-      underside: createCloudMesh('underside'),
-    }
-    const toneIndices: Record<CloudTone, number> = { highlight: 0, body: 0, underside: 0 }
-    const cloudTransform = new THREE.Object3D()
-    const rotatedOffset = new THREE.Vector3()
-
-    for (const placement of CLOUD_PLACEMENTS) {
-      const cosine = Math.cos(placement.rotation)
-      const sine = Math.sin(placement.rotation)
-      for (const [x, y, z, sx, sy, sz, tone] of CLOUD_FAMILIES[placement.family]) {
-        rotatedOffset.set(x * cosine - z * sine, y, x * sine + z * cosine)
-          .multiplyScalar(placement.scale)
-        cloudTransform.position.set(
-          placement.position[0] + rotatedOffset.x,
-          placement.position[1] + rotatedOffset.y,
-          placement.position[2] + rotatedOffset.z,
-        )
-        cloudTransform.rotation.set(0, placement.rotation, placement.rotation * 0.3)
-        cloudTransform.scale.set(
-          sx * placement.scale,
-          sy * placement.scale,
-          sz * placement.scale,
-        )
-        cloudTransform.updateMatrix()
-        cloudMeshes[tone].setMatrixAt(toneIndices[tone], cloudTransform.matrix)
-        toneIndices[tone] += 1
-      }
-    }
-    const atmosphereClouds = new THREE.Group()
-    atmosphereClouds.name = 'stage-24-persistent-atmosphere-clouds'
-    for (const tone of Object.keys(cloudMeshes) as CloudTone[]) {
-      cloudMeshes[tone].instanceMatrix.needsUpdate = true
-      cloudMeshes[tone].computeBoundingBox()
-      cloudMeshes[tone].computeBoundingSphere()
-      atmosphereClouds.add(cloudMeshes[tone])
-    }
-    this.scene.add(atmosphereClouds)
-
     const skylineParts: TransitPlacement[] = [{ asset: 'tunnel', position: [0, 0, -205] }]
     const silhouettes = ['broad-block', 'stepped-block', 'compact-tower']
     for (let i = 0; i < CITY_DEPTH.skylineCount; i += 1) {
@@ -1623,25 +1534,26 @@ export class RunnerEngine {
       const visualBounds = new THREE.Box3().setFromObject(train.group)
       group.add(new THREE.Box3Helper(visualBounds, 0x35ff78))
       const collider = new THREE.Mesh(
-        new THREE.BoxGeometry(2.16, roofHeight, train.composition.totalLength),
+        this.models.compose([{
+          asset: 'diagnostic-box',
+          scale: [2.16, roofHeight, train.composition.totalLength],
+        }]),
         new THREE.MeshBasicMaterial({ color: 0xff4f45, wireframe: true }),
       )
       collider.position.y = roofHeight / 2
       const traversal = new THREE.Mesh(
-        new THREE.BoxGeometry(
-          PROPORTIONS.gameplay.rampWidth,
-          0.05,
-          train.composition.totalLength,
-        ),
+        this.models.compose([{
+          asset: 'diagnostic-box',
+          scale: [PROPORTIONS.gameplay.rampWidth, 0.05, train.composition.totalLength],
+        }]),
         new THREE.MeshBasicMaterial({ color: 0x38c8ff, wireframe: true }),
       )
       traversal.position.y = roofHeight + 0.025
       const laneEnvelope = new THREE.Mesh(
-        new THREE.BoxGeometry(
-          LANES[1] - LANES[0],
-          form.totalVisualHeight,
-          train.composition.totalLength,
-        ),
+        this.models.compose([{
+          asset: 'diagnostic-box',
+          scale: [LANES[1] - LANES[0], form.totalVisualHeight, train.composition.totalLength],
+        }]),
         new THREE.MeshBasicMaterial({ color: 0xffd83d, wireframe: true }),
       )
       laneEnvelope.position.y = TRAIN_FORM.visualBaseY + form.totalVisualHeight / 2
@@ -1781,7 +1693,7 @@ export class RunnerEngine {
     this.trackInstances = track
     if (!mode) {
       this.detailedTrackInstances = this.createTransitInstances(
-        [{ asset: 'station-floor' }, { asset: 'station-tactile' }, { asset: 'track-shoulder-services' },
+        [{ asset: 'station-floor' }, { asset: 'station-pavement-detail' }, { asset: 'track-shoulder-services' },
           { asset: 'catenary' }, ...bed, ...sleepers, ...rails],
         TRACK_SEGMENTS,
         'stage-13r-track-foreground',
@@ -3195,7 +3107,7 @@ export class RunnerEngine {
       coinDiameter: PROPORTIONS.coin.radius * 2,
       overheadHeight: OVERHEAD_GANTRY_HEIGHT,
       shadowMapType: 'PCFSoftShadowMap',
-      shadowMapSize: LIGHTING_SHADOWS.mapSize,
+      shadowMapSize: this.shadowMapSize,
       keyPosition: LIGHTING_SHADOWS.keyPosition,
       keyTarget: LIGHTING_SHADOWS.keyTarget,
       shadowCamera: LIGHTING_SHADOWS.camera,

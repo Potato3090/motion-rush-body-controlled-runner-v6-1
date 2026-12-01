@@ -7,6 +7,8 @@ import {
   MATERIAL_RESPONSE_ATTRIBUTE,
 } from './materialResponseModel'
 
+export const SURFACE_TILE_ATTRIBUTE = 'surfaceTile'
+
 type Axes = [number, number, number]
 
 export interface TransitPlacement {
@@ -53,6 +55,12 @@ function flatten(root: THREE.Object3D) {
     const { color, metalness, roughness, emissiveIntensity, emissive } = node.material
     const rgb = new Uint8Array(position.count * 3)
     const pbr = new Uint8Array(position.count * 4)
+    const surfaceTiles = new Uint8Array(position.count)
+    const surfaceTile = node.material.userData.surfaceTile
+    if (!Number.isInteger(surfaceTile) || surfaceTile < 0 || surfaceTile > 7) {
+      throw new Error(`Invalid or missing surface tile for Blender material '${node.material.name}'`)
+    }
+    surfaceTiles.fill(surfaceTile)
     const colorBytes = [color.r, color.g, color.b].map((value) => Math.round(value * 255))
     const materialBytes = [
       Math.round(roughness * 255),
@@ -66,6 +74,7 @@ function flatten(root: THREE.Object3D) {
     }
     geometry.setAttribute('color', new THREE.Uint8BufferAttribute(rgb, 3, true))
     geometry.setAttribute(MATERIAL_RESPONSE_ATTRIBUTE, new THREE.Uint8BufferAttribute(pbr, 4, true))
+    geometry.setAttribute(SURFACE_TILE_ATTRIBUTE, new THREE.Uint8BufferAttribute(surfaceTiles, 1))
     meshes.push(geometry)
   })
   const geometry = merge(meshes)
@@ -78,7 +87,7 @@ export class TransitModels {
 
   constructor(
     scene: THREE.Group,
-    readonly surfaceGrain: THREE.Texture,
+    readonly surfaceAtlas: THREE.Texture,
     readonly sky: THREE.Texture,
     readonly reflection: THREE.Texture,
   ) {
@@ -114,15 +123,15 @@ export function loadTransitModels() {
     textures.loadAsync(`${folder}transit-surface.png`),
     textures.loadAsync(`${folder}transit-sky.png`),
     textures.loadAsync(`${folder}transit-reflection.png`),
-  ]).then(([{ scene }, grain, sky, reflection]) => {
-    grain.wrapS = grain.wrapT = THREE.RepeatWrapping
+  ]).then(([{ scene }, surfaceAtlas, sky, reflection]) => {
+    surfaceAtlas.anisotropy = 4
     for (const texture of [sky, reflection]) {
       texture.mapping = THREE.EquirectangularReflectionMapping
       texture.colorSpace = THREE.LinearSRGBColorSpace
       texture.minFilter = THREE.LinearFilter
       texture.generateMipmaps = false
     }
-    return new TransitModels(scene, grain, sky, reflection)
+    return new TransitModels(scene, surfaceAtlas, sky, reflection)
   })
     .catch((error: unknown) => {
       library = undefined
