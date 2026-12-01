@@ -1803,10 +1803,11 @@ export class RunnerEngine {
       )
     }
     const overheadGeometry = this.models.compose([{ asset: 'gantry' }])
+    const signedGantryGeometry = this.models.compose([{ asset: 'gantry' }, { asset: 'station-wayfinding' }])
     for (let index = 0; index < OVERHEAD_GANTRY_COUNT; index += 1) {
       const root = new THREE.Group()
       root.name = `stage-12-overhead-gantry-root-${index}`
-      const visual = new THREE.Mesh(overheadGeometry, this.cityMaterial)
+      const visual = new THREE.Mesh(index % 2 ? overheadGeometry : signedGantryGeometry, this.cityMaterial)
       visual.name = `stage-12-overhead-gantry-visual-${index}`
       visual.receiveShadow = true
       root.add(visual)
@@ -1982,8 +1983,60 @@ export class RunnerEngine {
       { asset: 'bench', position: [-side * 8.8, ground, 3.13], yaw: side * Math.PI / 2 },
       { asset: 'utility', position: [side * 9.3, ground, -3.2], yaw: side * Math.PI / 2 },
     ]
-    if (!hasTree) placements.push({ asset: 'lamp-post', position: [-buildingSide * 8.55, ground, -2.72] })
-    if (index % 3) placements.push({ asset: 'planter', position: [side * 7.24, PEDESTRIAN_CORRIDOR.platformSurfaceTop, -2.8] })
+    const platform = PEDESTRIAN_CORRIDOR.platformSurfaceTop
+    const facing = -side * Math.PI / 3.2
+    const shelterYaw = -side * Math.PI / 2
+    const shelterZ = index % 4 === 0 ? -0.75 : 0.8
+    const streetClusters: TransitPlacement[] = [
+      { asset: 'platform-information', position: [side * 6.92, platform, 4.7], yaw: facing / 2 },
+      { asset: 'street-banner', position: [-side * 8.08, ground, -3.4], yaw: -facing / 2 },
+      { asset: 'street-pavement-detail', position: [side * 6.99, platform, 4], scale: [.75, 1, .75] },
+      { asset: 'street-pavement-detail', position: [-side * 9.38, ground, -4.25], yaw: -facing },
+    ]
+    let distantCanopy: TransitPlacement | undefined
+    switch (index % 4) {
+      case 0:
+        streetClusters.push(
+          { asset: 'platform-shelter', position: [side * 7.27, platform, shelterZ], yaw: shelterYaw },
+          { asset: 'street-coffee', position: [-side * 10.77, ground, -1.32], yaw: -facing },
+          { asset: 'street-pocket-garden', position: [-side * 9.02, ground, 2.95], yaw: -facing },
+        )
+        distantCanopy = { asset: 'street-distant-canopy', position: [side * 7.27, platform, shelterZ], yaw: shelterYaw }
+        break
+      case 1:
+        streetClusters.push(
+          { asset: 'street-market', position: [side * 10.66, ground, -2.35], yaw: facing },
+          { asset: 'street-newsstand', position: [-side * 7.28, platform, -1.68], yaw: -facing / 2 },
+          { asset: 'street-cycles', position: [-side * 8.92, ground, 4.53], yaw: -facing },
+        )
+        distantCanopy = { asset: 'street-distant-canopy', position: [side * 10.66, ground, -2.35], yaw: facing }
+        break
+      case 2:
+        streetClusters.push(
+          { asset: 'street-poster', position: [side * 7.18, platform, -2.35], yaw: facing / 2 },
+          { asset: 'street-cycles', position: [-side * 9.05, ground, -0.9], yaw: -facing },
+          { asset: 'street-pocket-garden', position: [side * 9.52, ground, 2.04], yaw: facing },
+        )
+        break
+      default:
+        streetClusters.push(
+          { asset: 'platform-shelter', position: [side * 7.31, platform, shelterZ], yaw: shelterYaw },
+          { asset: 'street-service', position: [-side * 9.67, ground, 2.1], yaw: -facing / 2 },
+          { asset: 'street-poster', position: [-side * 8.55, ground, -3.65], yaw: -facing / 2 },
+        )
+        distantCanopy = { asset: 'street-distant-canopy', position: [side * 7.31, platform, shelterZ], yaw: shelterYaw }
+    }
+    const infill = {
+      asset: 'street-corner-house',
+      position: [-buildingSide * (14.1 + (index % 3) * .63), ground, 1.65] as [number, number, number],
+      yaw: buildingSide * Math.PI / 2.55,
+    }
+    if (!hasTree || index % 2 === 0) {
+      placements.push({ asset: 'lamp-post', position: [-buildingSide * 8.55, ground, -4.7] })
+    }
+    if (index % 3) {
+      placements.push({ asset: 'planter', position: [side * 7.54, platform, -4.8] })
+    }
 
     const add = (name: string, models: TransitPlacement[], visible = true, castShadow = false) => {
       const mesh = new THREE.Mesh(this.models.compose(models), this.cityMaterial)
@@ -1995,7 +2048,9 @@ export class RunnerEngine {
     }
     const casts = initialZ > LIGHTING_SHADOWS.sceneryCasterNearZ && initialZ < LIGHTING_SHADOWS.sceneryCasterFarZ
     const buildingPosition: [number, number, number] = [buildingSide * (12.8 + (index % 3) * 1.05), ground, 0]
-    add(`stage-12-near-scenery-${index}`, placements, initialZ > -72, casts)
+    add(`stage-12-near-scenery-${index}`, [...placements, ...streetClusters], initialZ > -72, casts)
+    if (distantCanopy) add('station-canopy-silhouette', [distantCanopy], initialZ <= -72)
+    if (index % 3 !== 2 && !hasBridge) add('station-infill', [infill], initialZ > -124, casts)
     add('station-building-detail', [{ asset: `building-near-${building}`, position: buildingPosition }], initialZ > -63, casts)
     add('station-building-shell', [{ asset: `building-near-shell-${building}`, position: buildingPosition }], initialZ <= -63)
     const treeNear = initialZ >= READABILITY_PLACEMENT.vegetationFullDetailNearZ
@@ -3286,6 +3341,12 @@ export class RunnerEngine {
           child.visible = item.visible && item.position.z > -72
           child.castShadow = item.visible &&
             item.position.z > LIGHTING_SHADOWS.sceneryCasterNearZ &&
+            item.position.z < LIGHTING_SHADOWS.sceneryCasterFarZ
+        } else if (child.name === 'station-canopy-silhouette') {
+          child.visible = item.visible && item.position.z <= -72 && item.position.z > -122
+        } else if (child.name === 'station-infill') {
+          child.visible = item.visible && item.position.z > -124
+          child.castShadow = child.visible && item.position.z > LIGHTING_SHADOWS.sceneryCasterNearZ &&
             item.position.z < LIGHTING_SHADOWS.sceneryCasterFarZ
         } else if (child.name === 'station-building-detail') {
           child.visible = item.visible && item.position.z > -63

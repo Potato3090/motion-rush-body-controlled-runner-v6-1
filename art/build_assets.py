@@ -407,15 +407,37 @@ for band in ('near','near-shell','mid','far'):
                     box((face+sign*.057,floor,z),(.028,row_h,width),glint if (idx+row+bay)%7 == 0 else glass,.01,'Window inset')
                     box((face+sign*.08,floor-row_h*.25,z),(.045,.044,width),steel,name='Mullion')
                 box((face+sign*.074,floor-row_h*.62,0),(.17,.088,topd*.95),concrete,.01,'Deep sill')
-            if band=='near':
-                wall=sign*w/2
+            if band in ('near','near-shell'):
+                wall = sign*w/2
+                trim = [blue, iron, lightblue, white, iron, blue][idx]
                 for z in (-2.0,0,2.0):
-                    box((wall+sign*.038,1.08,z),(.068,1.7,1.42),iron,.035,'Arcade frame')
-                    box((wall+sign*.081,1.12,z),(.026,1.51,1.24),glass,.025,'Street window')
-                box((wall+sign*.39,1.96,0),(.88,.14,2.31),blue,.025,'Folded canopy')
-                box((wall+sign*.70,1.88,0),(.065,.033,1.45),lamp,.01,'Arcade wall wash')
-                for k in range(7):
-                    box((wall+sign*.052,.30+.12*k,0),(.105,.022,d*.97),joint,name='Plinth stone joint')
+                    box((wall+sign*.038,1.08,z),(.068,1.7,1.42),trim,.025,'Deep storefront frame')
+                    box((wall+sign*.081,1.12,z),(.026,1.51,1.24),
+                        glint if (idx+int(z))%5==0 else glass,.016,'Street window')
+                box((wall+sign*.40,1.96,0),(.91,.14,2.56),trim,.029,'Projecting entrance canopy')
+                box((wall+sign*.86,1.96,0),(.05,.12,2.61),white,.012,'Canopy bright edge')
+                if idx in (0,1,3,5):
+                    for row in (1,3):
+                        floor = podium+(h-podium)*(row+.52)/floors
+                        depth = .56 if idx in (0,5) else .34
+                        for z in (-topd*.26,topd*.26):
+                            box((face+sign*depth*.45,floor-.60,z),(depth,.11,1.25),concrete,.017,'Projecting balcony slab')
+                            box((face+sign*(depth+.023),floor-.32,z),(.054,.14,1.21),
+                                lightblue if idx==5 else trim,name='Balcony guard')
+                else:
+                    for z in (-topd*.42,0,topd*.42):
+                        box((face+sign*.072,(h+podium)/2,z),(.18,h-podium,.14),
+                            concrete,.011,'Full height facade rib')
+                if band=='near':
+                    for z in (-d*.45,d*.45):
+                        box((wall+sign*.021,podium/2,z),(.12,podium,.145),trim,.02,'Arcade corner pier')
+                    for z in (-.85,.85):
+                        box((wall+sign*.69,1.875,z),(.12,.055,.56),lamp,.01,'Wall wash strip')
+                    for dy in (.28,.46,.64):
+                        box((wall+sign*.063,dy,0),(.105,.025,d*.94),joint,name='Plinth stone joint')
+                    for z in (-1.88,1.90):
+                        box((wall+sign*.12,1.62,z),(.105,.20,.205),iron,.028,'Facade sconce')
+                        box((wall+sign*.187,1.62,z),(.034,.12,.143),lamp,.011,'Sconce diffuser')
         if band=='near':
             for side in (-1,1):
                 for row in range(max(2,floors-1)):
@@ -547,6 +569,249 @@ for i in range(7):
     box((0,.92+i*.034,-.335),(.34,.018,.036),steel,.005,'Vent louver')
 box((0,.084,0),(.87,.168,.69),concrete,.027,'Precast plinth')
 insignia(.14,.46,-.351,.13,amber)
+
+# Streetscape clusters remain independent of collisions and use the station kit's material palette.
+canvas = material('Weatherproof ochre canvas', 'D99D46', .89)
+linen = material('Cream awning textile', 'F3E2BB', .94)
+celadon = material('Glazed ceramic sage', '628E7A', .48)
+brick = material('Fired rose clay', '9D594B', .88)
+paper = material('Warm illuminated poster', 'E3C895', .63, 0, .13)
+greenery = material('Young climbing foliage', '548A59', .87)
+trail = material('Repaired station paving', 'A5907F', .93)
+
+
+def legend(body, point, size, mat):
+    """Engraved lettering using Blender's bundled typeface."""
+    curve = bpy.data.curves.new(body, 'FONT')
+    curve.body, curve.align_x, curve.align_y, curve.size = body, 'CENTER', 'CENTER', size
+    curve.resolution_u = 2
+    source = bpy.data.objects.new(body, curve)
+    bpy.context.scene.collection.objects.link(source)
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    mesh = bpy.data.meshes.new_from_object(source.evaluated_get(depsgraph), depsgraph=depsgraph)
+    bpy.data.objects.remove(source, do_unlink=True)
+    bpy.data.curves.remove(curve)
+    obj = bpy.data.objects.new(body, mesh)
+    obj.location = coords(point)
+    obj.rotation_euler.x = pi / 2
+    return piece(obj, mat, body)
+
+
+def awning(width, depth, y, z, color):
+    for i in range(7):
+        x0 = (i/7-.5)*width
+        x1 = ((i+1)/7-.5)*width
+        cloth = color if i % 2 == 0 else linen
+        polygon([(x0,y+.24,z),(x1,y+.24,z),(x1,y,z+depth),(x0,y,z+depth)],
+                .023,cloth,'Stitched canvas awning')
+        box(((x0+x1)/2,y-.085,z+depth+.012),
+            (x1-x0,.17,.029),cloth,name='Hanging scallop')
+
+
+def crate(x,y,z,color):
+    box((x,y+.17,z),(.49,.34,.41),color,.021,'Stacking crate')
+    for dy in (.06,.26):
+        box((x,y+dy,z+.213),(.36,.044,.024),white,name='Crate runner')
+
+
+def flower_box(x, z, color, size=1):
+    box((x,.26*size,z),(.86*size,.52*size,.55*size),color,.05,'Glazed planter pot')
+    orb((x,.56*size,z),(.40*size,.16*size,.25*size),leaf[1],1,'Planter foliage')
+    for i in (-1,0,1):
+        orb((x+i*.21*size,(.65+(.08 if i==0 else .03))*size,z+.09*size),
+            (.107*size,.098*size,.102*size),amber if i==0 else orange,1,'Marigold bloom')
+
+
+for name, color, title in [('coffee', blue, 'ROAST & RAIL'),('market', brick, 'NORTH MARKET')]:
+    begin(f'street-{name}')
+    box((0,.058,0),(3.50,.116,2.52),trail,.025,'Shop forecourt')
+    box((0,.27,-.23),(2.70,.41,1.52),iron,.05,'Raised shop base')
+    box((0,1.28,-.35),(2.71,1.84,1.58),color,.045,'Timber kiosk shell')
+    for x in (-1.20,-.94,.94,1.20):
+        box((x,1.32,.454),(.07,1.53,.08),white,name='Painted corner trim')
+    box((0,1.42,.482),(2.08,1.12,.08),iron,.041,'Recessed service window')
+    box((0,1.51,.528),(1.94,.84,.034),glass,name='Shop interior')
+    box((0,1.05,.60),(2.12,.11,.32),white,.023,'Service counter')
+    box((0,2.25,-.32),(2.90,.17,1.75),iron,.046,'Standing seam roof fascia')
+    box((0,2.39,.51),(2.35,.41,.13),color,.035,'Shop name sign')
+    legend(title,(0,2.38,.592),.245,white)
+    awning(2.65,.78,1.90,.58,canvas if name=='coffee' else brick)
+    for x in (-.68,0,.68):
+        box((x,1.79,.573),(.075,.052,.054),lamp,name='Counter light')
+    if name == 'coffee':
+        for x,z in [(-.72,.72),(-.59,.66),(.86,.64)]:
+            rod((x,1.105,z),(x,1.247,z),.056,white,8,tip=.064,name='Coffee cup')
+        rod((1.42,.14,1.05),(1.42,.81,1.05),.06,iron,name='Cafe table pedestal')
+        rod((1.42,.81,1.05),(1.42,.875,1.05),.34,wood,12,name='Cafe table')
+    else:
+        for i in range(5):
+            orb((-.71+i*.30,1.20,.69),(.11,.09,.11),amber if i % 2 else red,1,'Produce on counter')
+        crate(1.43,.12,.59,wood)
+        crate(1.43,.46,.63,brick)
+    flower_box(-1.38,.90,celadon,.85)
+
+
+begin('platform-shelter')
+box((0,.04,0),(4.43,.08,1.67),trail,.015,'Shelter pavement pad')
+for x in (-2.03,2.03):
+    for z in (-.63,.63):
+        box((x,1.23,z),(.10,2.45,.105),blue,.018,'Bolted shelter upright')
+        box((x,.10,z),(.215,.14,.23),iron,.025,'Shelter anchor plate')
+for i in range(5):
+    box(((i-2)*.86,2.52,-.04),(.89,.15,1.67),lightblue if i==2 else blue,.032,'Segmented canopy panel')
+box((0,2.46,.82),(4.47,.12,.066),white,.012,'Shelter enamel nosing')
+box((0,2.352,.47),(3.58,.032,.083),lamp,name='Platform strip lighting')
+box((0,.66,-.42),(3.06,.105,.36),wood,.035,'Long platform seat')
+for x in (-1.36,0,1.36):
+    box((x,.35,-.42),(.11,.60,.25),iron,.025,'Seat mount')
+for x in (-1.36,-.45,.45,1.36):
+    box((x,1.35,-.69),(.85,.96,.042),glass,name='Tinted windbreak')
+    box((x,1.00,-.66),(.70,.033,.026),glint,name='Frosted stripe')
+box((0,2.19,.67),(1.85,.30,.075),blue,.025,'Station identification panel')
+legend('NORTH QUAY',(0,2.185,.715),.183,white)
+
+
+begin('platform-information')
+box((0,.06,0),(.57,.12,.50),concrete,.045,'Totem foundation')
+box((0,1.21,0),(.42,2.31,.27),blue,.049,'Wayfinding totem')
+box((0,1.53,.148),(.35,1.07,.043),white,.022,'Transit map plate')
+for i in range(3):
+    x = (i-1)*.091
+    box((x,1.45,.176),(.023,.61,.009),[blue,brick,amber][i],name='Network map line')
+    for y in (1.22,1.48,1.71):
+        rod((x,y,.180),(x,y,.195),.022,iron,8,name='Interchange marker')
+box((0,2.06,.17),(.35,.239,.045),iron,.023,'Platform number plaque')
+legend('02',(0,2.064,.203),.186,white)
+
+
+begin('street-newsstand')
+box((0,.73,0),(.76,1.39,.58),blue,.072,'Ticket vending cabinet')
+box((0,1.01,.31),(.57,.48,.067),iron,.045,'Ticket machine surround')
+box((0,1.06,.355),(.43,.29,.037),paper,.022,'Backlit ticket selector')
+for i in range(3):
+    box((-.118+.116*i,.90,.38),(.07,.043,.018),[celadon,orange,steel][i],name='Ticket selection key')
+box((0,.59,.325),(.30,.076,.026),iron,.014,'Ticket tray')
+box((0,1.42,.31),(.64,.204,.044),blue,.024,'Vending sign')
+legend('TICKETS',(0,1.427,.342),.131,white)
+box((.71,.46,-.04),(.47,.91,.49),iron,.057,'Waste and recycling service bin')
+box((.71,.78,.214),(.34,.096,.033),glint,.017,'Recycling flap')
+box((.71,.67,.219),(.20,.095,.012),amber,.009,'Collection label')
+
+
+begin('street-poster')
+for x in (-.54,.54):
+    box((x,1.06,0),(.12,2.12,.13),iron,.023,'Poster gantry legs')
+box((0,1.45,0),(1.15,1.42,.19),blue,.063,'Framed poster case')
+box((0,1.45,.105),(.95,1.22,.037),brick,.013,'North Quay poster')
+polygon([(-.46,1.01,.132),(.46,1.01,.132),(.46,1.72,.132)],.005,canvas,'Printed abstract coastline')
+for dx in (-.28,-.04,.20):
+    rod((dx,1.84,.134),(dx,1.84,.144),.09,white,10,name='Poster crest')
+legend('QUAY',(0,1.25,.148),.175,white)
+
+
+def thin_ring(center, radius, thickness, mat):
+    x,y,z = center
+    for i in range(12):
+        a,b = i*pi/6, (i+1)*pi/6
+        rod((x+radius*cos(a),y+radius*sin(a),z),
+            (x+radius*cos(b),y+radius*sin(b),z),thickness,mat,4,name='Bike rim segment')
+
+
+begin('street-cycles')
+for index in range(2):
+    x = (index-.5)*1.12
+    z = (index-.5)*.49
+    finish = brick if index else celadon
+    for wheel in (-.34,.34):
+        thin_ring((x+wheel,.275,z),.255,.024,rubber)
+        rod((x+wheel,.275,z-.038),(x+wheel,.275,z+.038),.047,steel,6,name='Hub')
+    a,b,c,d,e = (x-.34,.275,z),(x-.12,.62,z),(x+.035,.29,z),(x+.25,.61,z),(x+.34,.275,z)
+    for start,end in ((a,b),(b,c),(c,a),(b,d),(d,c),(d,e)):
+        rod(start,end,.023,finish,5,name='Bike frame tube')
+    box((x-.12,.664,z),(.17,.034,.116),rubber,.01,'Bike saddle')
+    rod((x+.25,.61,z),(x+.34,.775,z),.022,steel,6,name='Handle stem')
+    rod((x+.34,.775,z-.15),(x+.34,.775,z+.15),.017,iron,6,name='Handlebar')
+for x in (-.69,0,.69):
+    rod((x,0,-.55),(x,.53,-.55),.034,steel,6,name='Bike rack upright')
+    rod((x,.53,-.55),(x,.53,-.25),.034,steel,6,name='Bike rack hoop')
+    rod((x,.53,-.25),(x,0,-.25),.034,steel,6,name='Bike rack upright')
+
+
+begin('street-pocket-garden')
+box((0,.14,0),(3.58,.28,1.40),brick,.07,'Raised linear garden')
+box((0,.303,0),(3.42,.055,1.25),soil,.04,'Planting bed')
+for i in range(9):
+    x = (i-4)*.36
+    z = sin(i*1.93)*.33
+    orb((x,.43+(i%3)*.10,z),(.27,.29,.28),leaf[i%4],1,'Mixed border planting')
+    if i % 2:
+        orb((x,.68,z),(.102,.078,.099),amber if i % 3 else orange,1,'Border flower')
+for x in (-1.54,1.52):
+    rod((x,.31,0),(x,1.09,-.09),.043,bark,6,name='Ornamental stem')
+    orb((x,1.10,-.08),(.30,.40,.31),greenery,2,'Ornamental topiary')
+
+
+begin('street-service')
+for i in range(3):
+    crate((i-1)*.56,0,sin(i*2)*.29,wood if i%2 else blue)
+crate(-.56,.34,.02,wood)
+box((.91,.54,-.27),(.66,1.08,.61),celadon,.065,'Maintenance locker')
+box((.90,.66,.051),(.44,.082,.021),iron,.009,'Locker vent')
+box((.90,.40,.052),(.20,.20,.012),white,.015,'Pasted maintenance label')
+rod((-.98,0,.04),(-.98,.60,.04),.084,amber,6,name='Corner bollard')
+rod((1.42,0,.04),(1.42,.60,.04),.084,amber,6,name='Corner bollard')
+
+
+begin('street-corner-house')
+box((0,2.12,-.40),(4.18,4.24,2.78),brick,.046,'Masonry corner unit')
+for x in (-1.49,-.50,.50,1.49):
+    box((x,3.15,1.012),(.67,1.27,.086),white,.017,'Stone window surround')
+    box((x,3.16,1.07),(.53,1.10,.033),glass,name='Upper sash window')
+    box((x,3.12,1.097),(.57,.057,.027),steel,name='Sash bar')
+box((0,4.30,-.40),(4.34,.15,2.93),concrete,.031,'Brick parapet cap')
+box((0,1.04,1.02),(3.44,1.64,.12),blue,.059,'Recessed gallery front')
+box((0,1.11,1.089),(3.09,1.32,.042),glass,.018,'Gallery glazing')
+for x in (-1.02,0,1.02):
+    box((x,1.10,1.121),(.059,1.30,.036),white,name='Shopfront glazing bar')
+box((0,2.04,1.07),(3.34,.26,.092),iron,.016,'Gallery fascia')
+legend('QUAY WORKS',(0,2.044,1.124),.181,white)
+awning(3.55,.64,1.78,1.11,blue)
+
+
+begin('street-banner')
+rod((0,.14,0),(0,3.7,0),.059,iron,8,tip=.039,name='Banner pole')
+box((0,.10,0),(.32,.20,.33),concrete,.042,'Banner footing')
+for y in (2.31,3.55):
+    rod((0,y,0),(.79,y,0),.033,steel,6,name='Banner arm')
+polygon([(0,2.32,0),(.79,2.32,0),(.79,3.55,0),(0,3.55,0)],.029,blue,'Double sided station flag')
+for z in (-.012,.041):
+    insignia(.4,2.98,z,.31,white)
+
+
+begin('station-wayfinding')
+for x in (-1.47,1.47):
+    rod((x,10.03,0),(x,11.05,0),.041,steel,6,name='Gantry sign hanger')
+    box((x,10.37,0),(.13,.41,.13),iron,.021,'Vibration bracket')
+box((0,10.06,0),(3.34,.66,.17),blue,.064,'North Quay suspended station sign')
+box((0,10.06,.095),(3.18,.49,.032),iron,.024,'Enamel station sign plate')
+box((0,9.792,.117),(3.04,.025,.018),amber,name='Line identity stripe')
+legend('NORTH QUAY',(0,10.053,.122),.36,white)
+for x in (-1.43,1.43):
+    rod((x,10.064,.126),(x,10.064,.149),.053,amber,8,name='Line marker')
+
+begin('street-pavement-detail')
+for x,z in [(-.60,-.81),(-.05,-.38),(.91,.34),(.89,1.08)]:
+    box((x,.015,z),(.39,.028,.44),trail,.01,'Replacement paving stone')
+    box((x-.13,.031,z),(.04,.007,.08),joint,name='Paving repair edge')
+box((-.57,.022,1.05),(.48,.044,.66),iron,.029,'Storm drain set in sidewalk')
+for z in (.82,.91,1,1.09,1.18,1.27):
+    box((-.57,.048,z),(.33,.020,.030),steel,name='Drain grate bar')
+begin('street-distant-canopy')
+box((0,2.25,0),(3.56,.18,1.60),blue,.041,'Distance shelter roof')
+box((0,2.26,.84),(3.60,.07,.07),white,name='Distance shelter stripe')
+box((0,.83,-.63),(3.27,1.66,.08),iron,.017,'Distance support wall')
+for x in (-1.62,1.62):
+    box((x,1.09,.61),(.12,2.19,.12),blue,.019,'Distance support post')
 
 begin('cloud')
 orb((0,0,0),(1,.78,.92),white,2,'Atmospheric lobe')
