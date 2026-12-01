@@ -1,7 +1,8 @@
 export type Cue = 'three' | 'two' | 'one' | 'go' | 'coin' | 'impact'
 
 const COIN_STREAK_GAP = 0.64
-const COIN_PITCH = [0, 1.15, 2.30, 3.50, 4.65, 5.80, 6.85, 7.70, 8.30] as const
+const COIN_STREAK_RANGE = 16
+const COIN_STREAK_DECAY = 0.855
 
 const cues: Cue[] = ['three', 'two', 'one', 'go', 'coin', 'impact']
 
@@ -63,8 +64,11 @@ export class TransitAudio {
         const now = context.currentTime
         this.coinStreak = now - this.lastCoinAt <= COIN_STREAK_GAP ? this.coinStreak + 1 : 0
         this.lastCoinAt = now
-        const semitones = COIN_PITCH[Math.min(this.coinStreak, COIN_PITCH.length - 1)]
+        // Large intervals announce the start of a streak. Longer streaks
+        // continue to rise in smaller steps within the same soft register.
+        const semitones = COIN_STREAK_RANGE * (1 - COIN_STREAK_DECAY ** this.coinStreak)
         source.playbackRate.value = 2 ** (semitones / 12)
+        gain.gain.value *= 1 - semitones * 0.013
         const filter = context.createBiquadFilter()
         filter.type = 'lowpass'
         filter.frequency.value = 1460

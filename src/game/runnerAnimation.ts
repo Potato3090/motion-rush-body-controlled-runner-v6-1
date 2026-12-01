@@ -1,10 +1,16 @@
 import * as THREE from 'three'
 import { JUMP_ASCENT_GRAVITY, JUMP_DESCENT_GRAVITY, JUMP_INITIAL_VELOCITY, LANDING_TOTAL_DURATION } from './jumpMotion'
-import { damp } from './playerCharacterModel'
-import { CRUISE_SPEED } from './runnerPace'
+import { ENTRY_SPEED, MAX_SPEED } from './runnerPace'
 
-const clipNames = ['Idle', 'Run', 'Jump', 'Crouch', 'Land'] as const
+const groundClips = ['Run', 'Sprint', 'Crouch'] as const
+const clipNames = ['Idle', ...groundClips, 'Jump', 'Land'] as const
 type RunnerClip = typeof clipNames[number]
+type RunnerState = Exclude<RunnerClip, 'Sprint'>
+
+// Travel per complete two-step cycle, in track units. Longer strides absorb
+// part of the pace increase before the feet have to turn over faster.
+const JOG_CYCLE_DISTANCE = 10.8
+const SPRINT_CYCLE_DISTANCE = 15
 
 const standardJumpDuration = JUMP_INITIAL_VELOCITY / JUMP_ASCENT_GRAVITY +
   JUMP_INITIAL_VELOCITY / Math.sqrt(JUMP_ASCENT_GRAVITY * JUMP_DESCENT_GRAVITY)
@@ -12,8 +18,8 @@ const standardJumpDuration = JUMP_INITIAL_VELOCITY / JUMP_ASCENT_GRAVITY +
 export class RunnerAnimation {
   private readonly mixer: THREE.AnimationMixer
   private readonly actions: Record<RunnerClip, THREE.AnimationAction>
-  private cadence = 1
-  state: RunnerClip = 'Idle'
+  private gaitPhase = 0
+  state: RunnerState = 'Idle'
 
   constructor(private readonly root: THREE.Object3D, clips: readonly THREE.AnimationClip[]) {
     this.mixer = new THREE.AnimationMixer(root)
@@ -27,13 +33,15 @@ export class RunnerAnimation {
     this.actions = {
       Idle: getAction('Idle'),
       Run: getAction('Run'),
+      Sprint: getAction('Sprint'),
       Jump: getAction('Jump'),
       Crouch: getAction('Crouch'),
       Land: getAction('Land'),
     }
-    this.actions.Jump.paused = true
-    this.actions.Land.paused = true
-    this.reset('Idle')
+    for (const name of clipNames) {
+      this.actions[name].paused = name !== 'Idle'
+    }
+    this.reset()
   }
 
   get phase() {
@@ -41,20 +49,28 @@ export class RunnerAnimation {
     return action.time / action.getClip().duration
   }
 
-  reset(state: 'Idle' | 'Run') {
-    this.state = state
-    this.cadence = 1
+  reset() {
+    this.state = 'Idle'
+    this.gaitPhase = 0
     for (const name of clipNames) {
       this.actions[name].time = 0
-      this.actions[name].setEffectiveWeight(name === state ? 1 : 0)
+      this.actions[name].setEffectiveWeight(name === 'Idle' ? 1 : 0)
     }
     this.mixer.update(0)
   }
 
-  update(delta: number, state: RunnerClip, speed: number, jumpElapsed = 0, landingElapsed = 0) {
+  update(delta: number, state: RunnerState, travel = 0, jumpElapsed = 0, landingElapsed = 0) {
     this.state = state
-    this.cadence = damp(this.cadence, Math.min(1.37, 0.94 + (speed - CRUISE_SPEED) * 0.019), 8, delta)
-    this.actions.Run.setEffectiveTimeScale(this.cadence)
+    const pace = delta > 0 ? travel / delta : 0
+    const sprint = THREE.MathUtils.smoothstep(pace, ENTRY_SPEED, MAX_SPEED)
+    if (state !== 'Idle' && state !== 'Jump') {
+      const cycleDistance = THREE.MathUtils.lerp(JOG_CYCLE_DISTANCE, SPRINT_CYCLE_DISTANCE, sprint)
+      this.gaitPhase = (this.gaitPhase + travel / cycleDistance) % 1
+    }
+    for (const name of groundClips) {
+      const action = this.actions[name]
+      action.time = this.gaitPhase * action.getClip().duration
+    }
     if (state === 'Jump') {
       this.actions.Jump.time = Math.min(0.998, jumpElapsed / standardJumpDuration) *
         this.actions.Jump.getClip().duration
@@ -66,7 +82,9 @@ export class RunnerAnimation {
     const blend = 1 - Math.exp(-delta * (state === 'Land' ? 39 : state === 'Jump' ? 32 : 20))
     for (const name of clipNames) {
       const action = this.actions[name]
-      const target = name === state ? 1 : 0
+      const target = state === 'Run' && (name === 'Run' || name === 'Sprint')
+        ? (name === 'Run' ? 1 - sprint : sprint)
+        : Number(name === state)
       const weight = THREE.MathUtils.lerp(action.getEffectiveWeight(), target, blend)
       action.setEffectiveWeight(Math.abs(weight - target) < 0.0001 ? target : weight)
     }

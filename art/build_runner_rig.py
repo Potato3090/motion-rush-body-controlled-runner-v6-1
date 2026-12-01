@@ -285,16 +285,24 @@ def interpolate(table, t):
 
 
 def foot_path(phase):
-    # Heel strike, full-foot support, toe-off, then a short folding recovery.
-    if phase < .47:
-        y = .68 - 1.65 * phase / .47
+    # Contact sweeps backwards at constant speed. Swing leaves and meets that
+    # sweep at the same velocity, so the shoe never stalls at the join.
+    stance = .47
+    front, back = .68, -.94
+    plant_speed = (back - front) / stance
+    if phase < stance:
+        y = front + plant_speed * phase
         z, pitch, toe = interpolate(((0, (.040, -.20, 0)), (.10, (.006, 0, 0)),
-                                     (.28, (.010, .025, 0)), (.47, (.29, .68, -.42))), phase)
+                                     (.28, (.010, .025, 0)), (stance, (.29, .68, -.42))), phase)
     else:
-        y, z, pitch, toe = interpolate((
-            (.47, (-.97, .29, .68, -.42)), (.60, (-.83, .77, .98, -.13)),
-            (.74, (-.11, .83, .65, 0)), (.89, (.62, .43, .22, 0)),
-            (1, (.68, .040, -.20, 0))), phase)
+        t = (phase - stance) / (1 - stance)
+        tangent = plant_speed * (1 - stance)
+        smooth = t * t * (3 - 2 * t)
+        y = back + (front - back) * smooth + tangent * t * (1 - t) * (1 - 2 * t)
+        z, pitch, toe = interpolate((
+            (stance, (.29, .68, -.42)), (.60, (.72, .95, -.13)),
+            (.74, (.77, .60, 0)), (.89, (.37, .18, 0)),
+            (1, (.040, -.20, 0))), phase)
     return y, z, pitch, toe
 
 
@@ -320,25 +328,40 @@ def action_pose(name, t):
     cycle = sin(2 * pi * t)
     targets = []
     arm = []
-    if name == "Run":
-        drop = -.145 - .052 * sin(4 * pi * t + .7)
-        lean = .155 + .023 * sin(4 * pi * t)
-        yaw, roll, sway = .12 * twist, .047 * cycle, .052 * cycle
+    if name in ("Run", "Sprint", "Crouch"):
+        # Keep heel strike and toe-off at the same normalized time in all gaits.
+        if name == "Crouch":
+            drop, lean = -.75 + .027 * sin(4 * pi * t), .63 + .030 * sin(4 * pi * t)
+            stride, recovery, drive = .61, .44, .37
+            yaw, roll, sway = .094 * twist, .036 * cycle, .044 * cycle
+        elif name == "Sprint":
+            drop, lean = -.12 - .034 * sin(4 * pi * t + .7), .228 + .022 * sin(4 * pi * t)
+            stride, recovery, drive = 1.16, 1.15, .81
+            yaw, roll, sway = .158 * twist, .038 * cycle, .046 * cycle
+        else:
+            drop, lean = -.148 - .041 * sin(4 * pi * t + .7), .151 + .020 * sin(4 * pi * t)
+            stride, recovery, drive = 1., 1., .63
+            yaw, roll, sway = .12 * twist, .047 * cycle, .052 * cycle
         for offset in (0, .5):
             phase = (t + offset) % 1
-            targets.append(foot_path(phase))
+            y, lift, pitch, toe = foot_path(phase)
+            if name == "Crouch":
+                # Compress the airborne recovery while keeping the sole clear
+                # of the floor at toe-off, where shoe rotation lowers the toe.
+                lift = max(lift * recovery, lift - .39)
+                pitch *= .60
+                if phase > .35 and phase < .62:
+                    lift = max(lift, .30 * abs(pitch))
+            else:
+                lift += (recovery - 1.) * max(0., lift - .29)
+            targets.append((y * stride, lift, pitch, toe))
             swing = -cos(2 * pi * (phase - .045))
-            arm.append((.64 * swing - .015, .96 + .28 * swing, -.06 * swing))
+            arm.append((drive * swing - .015, .96 + .24 * swing, -.06 * swing))
     elif name == "Idle":
         drop, lean = -.028 + .016 * cycle, .035 + .015 * cycle
         yaw, roll, sway = -.055 + .020 * cycle, .018 * cycle, .028 + .020 * cycle
         targets = [(.15, .002, 0, 0), (-.14, .002, 0, 0)]
         arm = [(.05, .25, -.03), (-.13, .32, .03)]
-    elif name == "Crouch":
-        drop, lean = -.73 + .026 * cycle, .64 + .028 * cycle
-        yaw, roll, sway = .106, .054 * cycle, .035
-        targets = [(.66, .005, 0, 0), (-.57, .11, .26, -.12)]
-        arm = [(-.42 + .08 * cycle, 1.15, -.08), (.21, 1.04 + .06 * cycle, .06)]
     else:
         drop, lean, ly, lz, lp, ry, rz, left, right, rp = interpolate(
             JUMP if name == "Jump" else LAND, t)
@@ -363,7 +386,7 @@ def action_pose(name, t):
 
 # Use NLA tracks for named independent clips and straight-through glTF export.
 rig.animation_data_create()
-clips = {"Idle": 144, "Run": 43, "Jump": 41, "Crouch": 64, "Land": 14}
+clips = {"Idle": 144, "Run": 46, "Sprint": 46, "Jump": 41, "Crouch": 46, "Land": 14}
 for name, duration in clips.items():
     action = bpy.data.actions.new(name)
     action.use_fake_user = True

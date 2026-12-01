@@ -833,7 +833,7 @@ export class RunnerEngine {
     this.playerVisual.scale.setScalar(PLAYER_CHARACTER.visualScale)
     this.crouchVisualBlend = 0
     this.laneVisualLean = 0
-    this.characterAnimation.reset('Run')
+    this.characterAnimation.reset()
     this.surfaceHeight = 0
     this.previousSurfaceHeight = 0
     this.previousLandingSurface.lane = 1
@@ -2700,7 +2700,7 @@ export class RunnerEngine {
     const delta = Math.min(rawDelta, 0.05)
 
     if (this.status === 'playing') this.updateGame(delta)
-    else if (this.status === 'menu') this.updateIdle(delta)
+    else if (this.status === 'menu' || this.status === 'countdown') this.updateIdle(delta)
 
     if (
       this.cameraViewMode === 'runner-pov' &&
@@ -3202,7 +3202,7 @@ export class RunnerEngine {
     this.score = Math.floor(this.distance * 4.5) + this.coinCount * 25
 
     this.updateWorld(travel, delta)
-    this.updatePlayer(delta)
+    this.updatePlayer(delta, travel)
     this.checkCollisions()
 
     this.snapshotTimer += delta
@@ -3213,12 +3213,12 @@ export class RunnerEngine {
   }
 
   private updateIdle(delta: number) {
-    this.elapsed += delta * 0.42
+    if (this.status === 'menu') this.elapsed += delta * 0.42
     this.player.position.y = 0
     this.player.scale.set(1, 1, 1)
     this.player.rotation.set(0, 0, 0)
     this.playerVisual.rotation.set(0, 0, 0)
-    this.characterAnimation.update(delta, 'Idle', ENTRY_SPEED)
+    this.characterAnimation.update(delta, 'Idle')
     this.updatePlayerShadow(0, 0)
     this.coins.forEach((coin) => {
       coin.mesh.rotation.y += delta * 2.1
@@ -3312,7 +3312,7 @@ export class RunnerEngine {
     this.updateEffects(delta)
   }
 
-  private updatePlayer(delta: number) {
+  private updatePlayer(delta: number, travel: number) {
     const xDelta = this.targetX - this.player.position.x
     this.player.position.x += xDelta * Math.min(1, delta * 17.5)
     this.laneVisualLean = damp(
@@ -3445,7 +3445,7 @@ export class RunnerEngine {
     const clip = this.jumpMotion.airborne ? 'Jump'
       : sliding ? 'Crouch'
       : this.landingElapsed < LANDING_TOTAL_DURATION ? 'Land' : 'Run'
-    this.characterAnimation.update(delta, clip, this.speed, this.jumpMotion.elapsed, this.landingElapsed)
+    this.characterAnimation.update(delta, clip, travel, this.jumpMotion.elapsed, this.landingElapsed)
     this.playerVisual.rotation.z = damp(
       this.playerVisual.rotation.z,
       -this.laneVisualLean * 0.1,
