@@ -1,5 +1,6 @@
 import { ENTRY_SPEED, MAX_SPEED } from './game/runnerPace'
 import type { TransitModels } from './game/transitModels'
+import { POWER_UPS } from './game/powerUpModel'
 import { TransitAudio, type Cue } from './game/transitAudio'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
@@ -17,14 +18,17 @@ import {
   Hand,
   HeartPulse,
   Info,
+  Magnet,
   Maximize2,
   Pause,
   Play,
+  Rocket,
   RotateCcw,
   ScanLine,
   Settings2,
   ShieldCheck,
   Smartphone,
+  TrainFront,
   Trophy,
   Volume2,
   VolumeX,
@@ -44,7 +48,12 @@ import { loadHorizontalSensitivity, saveHorizontalSensitivity } from './game/set
 import type { ControlMode, GameSnapshot, GameStatus, RunnerAction, RunnerLane } from './game/types'
 import { usePoseControls } from './hooks/usePoseControls'
 
-const EMPTY_SNAPSHOT: GameSnapshot = { score: 0, coins: 0, distance: 0, speed: ENTRY_SPEED, multiplier: 1 }
+const EMPTY_SNAPSHOT: GameSnapshot = {
+  score: 0, coins: 0, distance: 0, speed: ENTRY_SPEED, multiplier: 1,
+  powerUps: [], oncomingLane: null,
+}
+const POWER_ICONS = { magnet: Magnet, jetpack: Rocket, pogo: ArrowUp, double: Zap }
+const TRACK_LANES = ['Left', 'Center', 'Right'] as const
 
 interface InstallPromptEvent extends Event {
   prompt: () => Promise<void>
@@ -107,6 +116,8 @@ function App({ models }: { models: TransitModels }) {
   const onCoin = useCallback(() => {
     playCue('coin')
   }, [playCue])
+
+  const onPowerUp = useCallback(() => playCue('power'), [playCue])
 
   const onCrash = useCallback((result: GameSnapshot) => {
     setFinalSnapshot(result)
@@ -239,6 +250,7 @@ function App({ models }: { models: TransitModels }) {
         onSnapshot={setSnapshot}
         onCrash={onCrash}
         onCoin={onCoin}
+        onPowerUp={onPowerUp}
       />
       <div className="sun-glow" aria-hidden="true" />
       <div className="grain" aria-hidden="true" />
@@ -278,6 +290,30 @@ function App({ models }: { models: TransitModels }) {
           <div className="speed-meter" aria-label={`Speed ${Math.round(snapshot.speed)} kilometers per hour`}>
             <div className="speed-head"><Gauge size={14} /><span>{Math.round(snapshot.speed)} KM/H</span></div>
             <div className="speed-track"><i style={{ width: `${speedPercent}%` }} /></div>
+          </div>
+          <div className="run-modifiers">
+            {snapshot.powerUps.map(({ kind, remaining, duration }) => {
+              const Icon = POWER_ICONS[kind]
+              return (
+                <div className={`power-timer ${kind}`} key={kind}>
+                  <Icon size={15} aria-hidden="true" />
+                  <b>{POWER_UPS[kind].label}</b>
+                  <span>{Math.ceil(remaining)}s</span>
+                  <i aria-hidden="true" style={{ width: `${remaining / duration * 100}%` }} />
+                </div>
+              )
+            })}
+            {snapshot.oncomingLane !== null && status === 'playing' && (
+              <div className="train-approach" role="status">
+                <TrainFront size={15} aria-hidden="true" />
+                <b>Train · {TRACK_LANES[snapshot.oncomingLane]}</b>
+                <span aria-label="Oncoming train" className="train-track-indicator">
+                  {TRACK_LANES.map((lane, index) => (
+                    <i className={index === snapshot.oncomingLane ? 'occupied' : undefined} key={lane} />
+                  ))}
+                </span>
+              </div>
+            )}
           </div>
         </section>
       )}

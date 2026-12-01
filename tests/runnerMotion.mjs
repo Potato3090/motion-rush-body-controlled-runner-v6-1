@@ -112,6 +112,28 @@ while (transferState.airborne && transferState.elapsed < 2) {
 }
 assert.equal(landedOnNearbyRoof, true, 'descending feet must land when they cross a nearby roof')
 
+const descending = {
+  takeoffHeight: 0, height: 2.49, velocity: -0.5, airborne: true, elapsed: 0.39,
+}
+const rampToRoof = (fraction) => {
+  const height = Math.min(2.5, 2.44 + fraction * 0.12)
+  return { height, lane: 1, kind: height < 2.5 ? 'ramp' : 'roof' }
+}
+assert.equal(stepJumpMotion(descending, 0.05, 2.5).landed, false, 'a final-frame roof sample misses the ramp')
+const sweptLanding = stepJumpMotion(descending, 0.05, 0, rampToRoof)
+assert.ok(sweptLanding.landed && sweptLanding.landedAt < 1, 'land during the sweep that reaches the roof')
+assert.equal(stepJumpMotion({ ...descending, velocity: 4 }, 0.05, 0, rampToRoof).landed, false)
+const trainFront = (fraction) => fraction < 0.5
+  ? { height: 0, lane: 1, kind: 'ground' }
+  : { height: 3, lane: 1, kind: 'roof' }
+assert.equal(stepJumpMotion(descending, 0.05, 0, trainFront).landed, false,
+  'a vertical train front cannot lift descending feet from below the roof')
+const rampSide = (fraction) => fraction < 0.5
+  ? { height: 0, lane: 0, kind: 'ground' }
+  : { height: 2.2, lane: 1, kind: 'ramp' }
+assert.equal(stepJumpMotion({ ...descending, height: 1.3 }, 0.05, 0, rampSide).landed, false,
+  'a ramp entered from the side above the feet remains a side contact')
+
 const simulations = [30, 60, 120].map(simulateJump)
 for (const simulation of simulations) {
   assert.ok(simulation.apexTime >= 0.31 && simulation.apexTime <= 0.37, `apex timing at ${simulation.fps} FPS`)

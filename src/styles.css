@@ -973,3 +973,61 @@ button:disabled { cursor: wait; opacity: .72; }
   color: inherit;
   background: #2a6877;
 }
+
+.run-modifiers {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  display: grid;
+  gap: 5px;
+  max-width: 46vw;
+  pointer-events: none;
+}
+
+.power-timer,
+.train-approach {
+  position: relative;
+  min-height: 31px;
+  width: fit-content;
+  max-width: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  padding: 5px 8px;
+  border: 1px solid rgba(202, 240, 252, .24);
+  border-radius: 8px;
+  background: rgba(15, 44, 64, .90);
+  box-shadow: 0 3px 11px rgba(11, 25, 38, .2);
+  color: #eaf5fa;
+  font-size: 11px;
+  line-height: 1.15;
+}
+
+.power-timer { --equipment-accent: #70ebc7; }
+.power-timer.jetpack { --equipment-accent: #91dafe; }
+.power-timer.pogo { --equipment-accent: #d7bcff; }
+.power-timer.double { --equipment-accent: #ffcf75; }
+.power-timer svg,
+.power-timer span { color: var(--equipment-accent); }
+.power-timer span { font-variant-numeric: tabular-nums; min-width: 19px; text-align: right; }
+
+.power-timer > i {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background: var(--equipment-accent);
+  transition: width 100ms linear;
+}
+
+.train-approach {
+  color: #ffdb9e;
+  border-color: #f2ad50a8;
+  background: rgba(60, 30, 21, .94);
+}
+
+.train-track-indicator { display: flex; gap: 2px; margin-left: 2px; }
+.train-track-indicator i { width: 4px; height: 11px; border-radius: 2px; background: #e5cbaa55; }
+.train-track-indicator .occupied { background: #ffc073; box-shadow: 0 0 6px #ffc07377; }

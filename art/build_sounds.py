@@ -65,3 +65,11 @@ write_coin_light()
 make('impact',.46,lambda t: min(1,t/.004)*(
      .66*sin(2*pi*(45*t+4.0*(1-exp(-t*8))))*exp(-t*9)+
      .24*(rng.random()*2-1)*exp(-t*34)+.14*sin(2*pi*184*t)*exp(-t*15)))
+
+# A short ascending, rounded equipment cue, distinct from the coin streak.
+def power_cue(t):
+    return sum(.40 * bell(t - start, pitch, 19, mallet)
+               for start, pitch in ((0, 330), (.06, 440), (.12, 587.33)) if t >= start)
+
+
+make('power', .31, power_cue)

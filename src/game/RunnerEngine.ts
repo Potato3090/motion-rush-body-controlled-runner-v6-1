@@ -2,6 +2,13 @@ import * as THREE from 'three'
 import { CRUISE_SPEED, ENTRY_SPEED, MAX_SPEED, SPEED_STEP_DISTANCE, getRunnerSpeed } from './runnerPace'
 import { applyWorldPresentation, createPresentationDepth, HORIZON_LIMIT, setStreamBand, type StreamBand } from './worldPresentation'
 import { SURFACE_TILE_ATTRIBUTE, TransitModels, type TransitPlacement } from './transitModels'
+import {
+  getEncounterWindow,
+  getTrainReservation,
+  ONCOMING_EXTRA_TRAVEL,
+  windowsOverlap,
+} from './oncomingTrainModel'
+import { JETPACK_HEIGHT, POGO_VELOCITY, POWER_UP_ORDER, PowerUps, type PowerUpKind } from './powerUpModel'
 import { RunnerAnimation } from './runnerAnimation'
 import type { CameraViewMode } from './presentationSettings'
 import type { GameSnapshot, GameStatus, RunnerAction, RunnerLane } from './types'
@@ -21,7 +28,6 @@ import {
 import {
   areRoofHeightsCompatible,
   clearsTrainRoofTop,
-  didDescendingFeetCrossMovingRamp,
   getRouteSurfaceHeight,
   isInsideLongitudinalRoofFootprint,
   isValidAdjacentRoofTransfer,
@@ -137,6 +143,7 @@ interface Hazard {
   direction: TrainDirection
   trainPreset: TrainLengthPreset
   active: boolean
+  oncoming: boolean
   bounds: { minZ: number; maxZ: number }
 }
 
@@ -147,6 +154,8 @@ interface Coin {
   baseY: number
   route?: RoofRoute
   localZ?: number
+  magnetPull: number
+  flight: boolean
 }
 
 interface RoofRoute {
@@ -178,6 +187,7 @@ interface RunnerEngineOptions {
   onSnapshot: (snapshot: GameSnapshot) => void
   onCrash: (snapshot: GameSnapshot) => void
   onCoin: () => void
+  onPowerUp?: () => void
 }
 
 const LANES = [-3.15, 0, 3.15]
@@ -186,6 +196,11 @@ const TRACK_SEGMENTS = TRACK_SYSTEM.segmentCount
 const PLAYER_Z = 5.5
 const GROUND_COIN_TRAILS = 10
 const GROUND_COIN_REAR_Z = 13
+const AIR_COIN_COUNT = 19
+const AIR_COIN_SPACING = 3.4
+const AIR_COIN_HEIGHT = JETPACK_HEIGHT + 1.05
+const MAGNET_RANGE = 10
+const JETPACK_EXIT_GRACE = 0.65
 const ROUTE_COIN_OFFSETS = [18.1, 16.4, 14.4, 10, 5, 0, -5, -10, -15, -18.2, -20.8, -22.8] as const
 const TRAIN_ROOF_HEIGHT = ROUTE_ROOF_HEIGHT
 const OBSTACLE_TRAIN_ROOF_HEIGHT = 3
@@ -654,6 +669,24 @@ export class RunnerEngine {
   )
   private readonly cityDepthLayers: CityDepthRuntimeLayer[] = []
   private readonly hazards: Hazard[] = []
+  private readonly oncomingTrains: Hazard[] = []
+  private nextTrainDispatch = 0
+  private nextTrainTheme = 0
+  private readonly powers = new PowerUps()
+  private readonly powerModels: THREE.Mesh[] = []
+  private readonly powerPickup = new THREE.Group()
+  private pickupKind: PowerUpKind = 'magnet'
+  private pickupSequence = 0
+  private nextPickupDistance = 0
+  private jetpack?: THREE.Group
+  private jetExhaust?: THREE.Mesh
+  private pogoGear?: THREE.Mesh
+  private jetpackGrace = 0
+  private airCoinFade = 0
+  private flightCoinLane: RunnerLane = 1
+  private nextAirCoinZ = 0
+  private bonusDistance = 0
+  private bonusCoinScore = 0
   private readonly coins: Coin[] = []
   private readonly roofRoutes: RoofRoute[] = []
   private readonly coinBursts: CoinBurst[] = []
@@ -704,7 +737,6 @@ export class RunnerEngine {
   private readonly landingSurfaceHeights = [0, 0, 0]
   private readonly landingSurfaceKinds: LandingSurfaceCandidate['kind'][] = ['ground', 'ground', 'ground']
   private readonly landingSurfaceCandidate: LandingSurfaceCandidate = { lane: 1, height: 0, kind: 'ground' }
-  private readonly previousLandingSurface: LandingSurfaceCandidate = { lane: 1, height: 0, kind: 'ground' }
   private readonly elevatedTransfer: ElevatedTransferSupport = {
     active: false,
     sourceLane: 1,
@@ -813,6 +845,8 @@ export class RunnerEngine {
     this.distance = this.maxSpeedTestMode ? (MAX_SPEED - CRUISE_SPEED) * SPEED_STEP_DISTANCE : 0
     this.coinCount = 0
     this.score = 0
+    this.bonusDistance = 0
+    this.bonusCoinScore = 0
     this.speed = this.maxSpeedTestMode ? MAX_SPEED : ENTRY_SPEED
     this.elapsed = 0
     this.laneIndex = 1
@@ -836,9 +870,6 @@ export class RunnerEngine {
     this.characterAnimation.reset()
     this.surfaceHeight = 0
     this.previousSurfaceHeight = 0
-    this.previousLandingSurface.lane = 1
-    this.previousLandingSurface.height = 0
-    this.previousLandingSurface.kind = 'ground'
     if (this.cameraViewMode === 'third-person') this.resetChaseCameraPresentation()
     else this.updateRunnerPovCamera(1)
     this.landingEffectAge = 1
@@ -1012,6 +1043,13 @@ export class RunnerEngine {
       this.scene.add(hazard.group)
     }
 
+    for (let index = 0; index < 2; index += 1) {
+      const train = this.createHazard('block', true)
+      this.oncomingTrains.push(train)
+      this.hazards.push(train)
+      this.scene.add(train.group)
+    }
+    this.createPowerUpModels()
     this.createCoinPool()
     this.createCoinInstances()
 
@@ -1585,13 +1623,175 @@ export class RunnerEngine {
     return { group, train, lane, theme, direction, trainPreset: 'long' }
   }
 
+  private createPowerUpModels() {
+    this.powerPickup.name = 'track-power-up'
+    for (const kind of POWER_UP_ORDER) {
+      const mesh = new THREE.Mesh(this.models.compose([{ asset: `power-${kind}` }]), this.cityMaterial)
+      mesh.name = `pickup-${kind}`
+      mesh.receiveShadow = true
+      this.powerModels.push(mesh)
+      this.powerPickup.add(mesh)
+    }
+    this.scene.add(this.powerPickup)
+
+    const jetpack = new THREE.Group()
+    jetpack.name = 'runner-flight-equipment'
+    jetpack.position.set(0, 2.67, 0.62)
+    const gear = new THREE.Mesh(this.powerModels[POWER_UP_ORDER.indexOf('jetpack')].geometry, this.cityMaterial)
+    this.jetExhaust = new THREE.Mesh(this.models.compose([{ asset: 'power-exhaust' }]), this.cityMaterial)
+    jetpack.add(gear, this.jetExhaust)
+    jetpack.visible = false
+    this.jetpack = jetpack
+    this.playerVisual.add(jetpack)
+    this.playerVisual.getObjectByName('Chest')?.attach(jetpack)
+
+    const pogo = new THREE.Mesh(this.powerModels[POWER_UP_ORDER.indexOf('pogo')].geometry, this.cityMaterial)
+    pogo.name = 'runner-pogo-equipment'
+    pogo.position.set(0, .98, -.30)
+    pogo.scale.set(.90, 1.45, .90)
+    pogo.visible = false
+    this.pogoGear = pogo
+    this.playerVisual.add(pogo)
+  }
+
+  private resetPowerUps() {
+    this.powers.reset()
+    this.jetpackGrace = 0
+    this.airCoinFade = 0
+    if (this.jetpack) this.jetpack.visible = false
+    if (this.pogoGear) this.pogoGear.visible = false
+    this.pickupSequence = 0
+    this.nextPickupDistance = this.distance
+    this.powerPickup.visible = false
+    this.powerPickup.rotation.set(0, 0, 0)
+    if (!this.roofTestMode) this.placePowerPickup(-32, 1)
+  }
+
+  private placePowerPickup(initialZ: number, preferredLane: number) {
+    for (let z = initialZ; z > initialZ - 30; z -= 6) {
+      for (let offset = 0; offset < LANES.length; offset += 1) {
+        const lane = (preferredLane + offset) % LANES.length
+        if (!this.isCoinPlacementClear(lane, z)) continue
+        if (this.oncomingTrains.some((train) => {
+          if (!train.active || train.lane !== lane) return false
+          const reserved = getTrainReservation(this.getHazardLongitudinalBounds(train), TRAIN_LENGTH_SYSTEM.despawnSafetyZ)
+          return z >= reserved.minZ - 4 && z <= reserved.maxZ + 4
+        })) continue
+        const variant = this.pickupSequence % POWER_UP_ORDER.length
+        this.pickupKind = POWER_UP_ORDER[variant]
+        this.pickupSequence += 1
+        this.powerModels.forEach((mesh, index) => { mesh.visible = index === variant })
+        this.powerPickup.position.set(LANES[lane], 1.47, z)
+        this.powerPickup.visible = true
+        return true
+      }
+    }
+    return false
+  }
+
+  private updatePowerPickup(travel: number, delta: number) {
+    if (this.roofTestMode) return
+    if (this.powerPickup.visible) {
+      this.powerPickup.position.z += travel
+      this.powerPickup.position.y = 1.47 + Math.sin(this.elapsed * 3.8) * 0.13
+      this.powerPickup.rotation.y += delta * 1.8
+      if (this.powerPickup.position.z > PLAYER_Z + 6) {
+        this.powerPickup.visible = false
+        this.nextPickupDistance = this.distance + 35
+      }
+    } else if (!this.powers.has('jetpack') && this.distance >= this.nextPickupDistance) {
+      if (!this.placePowerPickup(-77, this.pickupSequence % LANES.length)) {
+        this.nextPickupDistance = this.distance + 8
+      }
+    }
+  }
+
+  private updatePowerTimers(delta: number) {
+    const wasFlying = this.powers.has('jetpack')
+    this.powers.step(delta)
+    const flying = this.powers.has('jetpack')
+    if (this.jetpack) this.jetpack.visible = flying
+    if (this.pogoGear) {
+      this.pogoGear.visible = this.powers.has('pogo')
+      if (this.pogoGear.visible) {
+        this.pogoGear.scale.y = 1.30 + 0.16 * THREE.MathUtils.smoothstep(this.jumpMotion.height, 0, 0.6)
+        this.pogoGear.position.y = this.pogoGear.scale.y * 0.675
+      }
+    }
+    if (flying) {
+      this.airCoinFade = Math.min(1, this.airCoinFade + delta * 3)
+      if (this.jetExhaust) this.jetExhaust.scale.y = 0.92 + Math.sin(this.elapsed * 45) * 0.13
+    } else if (this.airCoinFade > 0) {
+      this.airCoinFade = Math.max(0, this.airCoinFade - delta * 1.95)
+      if (this.airCoinFade === 0) {
+        for (const coin of this.coins) if (coin.flight) coin.mesh.visible = false
+      }
+    }
+    this.jetpackGrace = Math.max(0, this.jetpackGrace - delta)
+    if (wasFlying && !flying) {
+      this.jumpMotion.velocity = -2.6
+      this.jetpackGrace = JETPACK_EXIT_GRACE
+    }
+  }
+
+  private placeAirCoin(coin: Coin) {
+    coin.lane = this.flightCoinLane
+    coin.baseY = AIR_COIN_HEIGHT
+    coin.collected = false
+    coin.magnetPull = 0
+    coin.mesh.visible = true
+    coin.mesh.position.set(LANES[coin.lane], AIR_COIN_HEIGHT, this.nextAirCoinZ)
+    this.nextAirCoinZ -= AIR_COIN_SPACING
+  }
+
+  private collectPowerUp() {
+    if (!this.powerPickup.visible) return
+    const position = this.powerPickup.position
+    if (Math.abs(position.z - PLAYER_Z) > 1.24 ||
+      Math.abs(position.x - this.player.position.x) > 0.91 ||
+      Math.abs(position.y - this.player.position.y - 1) > 1.44) return
+
+    const kind = this.pickupKind
+    this.powerPickup.visible = false
+    this.nextPickupDistance = this.distance + 51
+    this.powers.activate(kind)
+    this.options.onPowerUp?.()
+    this.triggerCoinBurst(position)
+    if (kind === 'jetpack') {
+      this.flightCoinLane = this.laneIndex
+      this.nextAirCoinZ = PLAYER_Z - 12
+      this.airCoinFade = 0
+      for (const coin of this.coins) if (coin.flight) this.placeAirCoin(coin)
+    } else if (kind === 'pogo' && !this.jumpMotion.airborne) {
+      this.jumpMotion = tryStartJump(this.jumpMotion, this.player.position.y, POGO_VELOCITY).state
+      this.triggerLandingEffect()
+    }
+    this.emitSnapshot()
+  }
+
+  private updateCoinAttraction(coin: Coin, delta: number) {
+    const position = coin.mesh.position
+    const dz = PLAYER_Z - position.z
+    const dy = this.player.position.y + 1.05 - position.y
+    const active = this.powers.has('magnet') && !coin.collected &&
+      (coin.flight === this.powers.has('jetpack')) &&
+      dz >= -1.6 && Math.abs(dy) < 3 &&
+      Math.hypot(dz, position.x - this.player.position.x, dy) < MAGNET_RANGE
+    coin.magnetPull = active
+      ? Math.min(1, coin.magnetPull + delta * 4.7)
+      : Math.max(0, coin.magnetPull - delta * 7.5)
+  }
+
   private createCoinPool() {
     // All trails are placed before countdown. The tail stays beyond the fog
     // even after a trail has advanced to the rear recycle boundary.
     const count = this.roofRoutes.length * ROUTE_COIN_OFFSETS.length +
       GROUND_COIN_TRAILS * READABILITY_PLACEMENT.coinTrailLength
-    for (let index = 0; index < count; index += 1) {
-      this.coins.push({ mesh: new THREE.Group(), lane: 1, collected: false, baseY: 1.1 })
+    for (let index = 0; index < count + AIR_COIN_COUNT; index += 1) {
+      this.coins.push({
+        mesh: new THREE.Group(), lane: 1, collected: false, baseY: 1.1,
+        flight: index >= count, magnetPull: 0,
+      })
     }
   }
 
@@ -1615,8 +1815,12 @@ export class RunnerEngine {
       if (coin.collected || !coin.mesh.visible || z <= -HORIZON_LIMIT ||
         z >= READABILITY_PLACEMENT.gameplayVisibleFarZ) continue
       this.instanceTransform.position.copy(coin.mesh.position)
+      if (coin.magnetPull > 0) {
+        this.instanceTransform.position.lerp(this.player.position, coin.magnetPull)
+        this.instanceTransform.position.y += coin.magnetPull * 1.05
+      }
       this.instanceTransform.rotation.copy(coin.mesh.rotation)
-      this.instanceTransform.scale.setScalar(1)
+      this.instanceTransform.scale.setScalar(coin.flight ? this.airCoinFade : 1)
       this.instanceTransform.updateMatrix()
       instances.setMatrixAt(activeCount, this.instanceTransform.matrix)
       activeCount += 1
@@ -2067,7 +2271,7 @@ export class RunnerEngine {
     this.scene.add(this.player)
   }
 
-  private createHazard(kind: HazardKind): Hazard {
+  private createHazard(kind: HazardKind, oncoming = false): Hazard {
     const group = new THREE.Group()
     const visual = new THREE.Mesh(
       this.getHazardGeometry(kind === 'block' ? 'jump' : kind, 0),
@@ -2091,6 +2295,7 @@ export class RunnerEngine {
       direction: 1,
       trainPreset: 'standard',
       active: false,
+      oncoming,
       bounds: { minZ: 0, maxZ: 0 },
     }
   }
@@ -2116,11 +2321,11 @@ export class RunnerEngine {
     )
   }
 
-  private getRouteSurfaceAtWorldZ(lane: number, worldZ: number) {
+  private getRouteSurfaceAtWorldZ(lane: number, worldZ: number, rewind = 0) {
     let height = 0
     for (const route of this.roofRoutes) {
       if (route.lane !== lane) continue
-      height = Math.max(height, this.getRouteSurfaceAtLocalZ(worldZ - route.group.position.z))
+      height = Math.max(height, this.getRouteSurfaceAtLocalZ(worldZ - route.group.position.z + rewind))
     }
     return height
   }
@@ -2149,11 +2354,12 @@ export class RunnerEngine {
     return hazard.bounds
   }
 
-  private getObstacleTrainRoofAtWorldZ(lane: number, worldZ: number) {
+  private getObstacleTrainRoofAtWorldZ(lane: number, worldZ: number, rewind = 0) {
     for (const hazard of this.hazards) {
-      if (hazard.kind !== 'block' || hazard.lane !== lane) continue
+      if (!hazard.active || hazard.kind !== 'block' || hazard.lane !== lane) continue
       const roofHalfLength = hazard.train.composition.totalLength / 2 + 0.04
-      if (isInsideLongitudinalRoofFootprint(worldZ, hazard.group.position.z, roofHalfLength)) {
+      const center = hazard.group.position.z - rewind * (hazard.oncoming ? 1 + ONCOMING_EXTRA_TRAVEL : 1)
+      if (isInsideLongitudinalRoofFootprint(worldZ, center, roofHalfLength)) {
         return OBSTACLE_TRAIN_ROOF_HEIGHT
       }
     }
@@ -2167,10 +2373,10 @@ export class RunnerEngine {
     )
   }
 
-  private getLandingSurfaceAtWorldZ(worldZ: number) {
+  private getLandingSurfaceAtWorldZ(worldZ: number, playerX = this.player.position.x, rewind = 0) {
     for (let lane = 0; lane < LANES.length; lane += 1) {
-      const routeHeight = this.getRouteSurfaceAtWorldZ(lane, worldZ)
-      const trainHeight = this.getObstacleTrainRoofAtWorldZ(lane, worldZ)
+      const routeHeight = this.getRouteSurfaceAtWorldZ(lane, worldZ, rewind)
+      const trainHeight = this.getObstacleTrainRoofAtWorldZ(lane, worldZ, rewind)
       this.landingSurfaceHeights[lane] = Math.max(routeHeight, trainHeight)
       this.landingSurfaceKinds[lane] = trainHeight >= routeHeight && trainHeight > 0
         ? 'roof'
@@ -2181,7 +2387,7 @@ export class RunnerEngine {
             : 'ground'
     }
     return resolveLandingSurfaceCandidate(
-      this.player.position.x,
+      playerX,
       PROPORTIONS.gameplay.rampWidth / 2,
       LANES,
       this.landingSurfaceHeights,
@@ -2284,7 +2490,9 @@ export class RunnerEngine {
       const margin = kind === 'block' || other.kind === 'block'
         ? TRAIN_LENGTH_SYSTEM.minSameLaneGap
         : 3
-      if (longitudinalBoundsOverlap(candidate, this.getHazardLongitudinalBounds(other), margin)) {
+      const bounds = this.getHazardLongitudinalBounds(other)
+      const reserved = other.oncoming ? getTrainReservation(bounds, TRAIN_LENGTH_SYSTEM.despawnSafetyZ) : bounds
+      if (longitudinalBoundsOverlap(candidate, reserved, margin)) {
         return false
       }
     }
@@ -2366,7 +2574,7 @@ export class RunnerEngine {
   private isCoinPlacementClear(lane: number, worldZ: number) {
     if (this.routeOccupies(lane, worldZ, READABILITY_PLACEMENT.routeCoinClearance)) return false
     for (const hazard of this.hazards) {
-      if (hazard.lane !== lane) continue
+      if (!hazard.active || hazard.lane !== lane) continue
       const clearance = READABILITY_PLACEMENT.hazardCoinClearance[hazard.kind]
       const bounds = this.getHazardLongitudinalBounds(hazard)
       if (worldZ > bounds.minZ - clearance && worldZ < bounds.maxZ + clearance) return false
@@ -2393,12 +2601,15 @@ export class RunnerEngine {
     this.placeRoofRoute(this.roofRoutes[1], this.roofTestMode ? 2 : 0, this.roofTestMode ? -34 : -232)
 
     this.trainSpawnSequence = 0
+    this.nextTrainTheme = 0
+    this.nextTrainDispatch = this.distance + 104
     this.hazards.forEach((hazard) => {
       hazard.active = false
       hazard.group.visible = false
     })
     let hazardZ = this.roofTestMode ? -190 : -36
     this.hazards.forEach((hazard, index) => {
+      if (hazard.oncoming) return
       hazardZ -= 22 + (index % 3) * 4
       const kind: HazardKind = index % 3 === 0 ? 'jump' : index % 3 === 1 ? 'block' : 'slide'
       const preferredLane = (index * 2 + 1) % 3
@@ -2437,6 +2648,10 @@ export class RunnerEngine {
       }
     }
 
+    this.powerPickup.visible = false
+    if (!this.roofTestMode) this.dispatchOncomingTrain(true)
+    this.resetPowerUps()
+
     const routeCoinZs = ROUTE_COIN_OFFSETS
     const routeCoinCount = routeCoinZs.length * this.roofRoutes.length
     let groundCoinZ = -21.5
@@ -2444,6 +2659,12 @@ export class RunnerEngine {
     this.coins.forEach((coin, index) => {
       coin.route = undefined
       coin.localZ = undefined
+      coin.magnetPull = 0
+      if (coin.flight) {
+        coin.mesh.visible = false
+        coin.collected = true
+        return
+      }
       if (index < routeCoinCount) {
         const route = this.roofRoutes[Math.floor(index / routeCoinZs.length)]
         const localZ = routeCoinZs[index % routeCoinZs.length]
@@ -2467,7 +2688,7 @@ export class RunnerEngine {
       if (trailOffset === 0) {
         const coinsRemaining = Math.min(
           READABILITY_PLACEMENT.coinTrailLength,
-          this.coins.length - index,
+          this.coins.length - AIR_COIN_COUNT - index,
         )
         groundCoinTrailLane = this.findReadableCoinTrailLane(
           getCoinTrailPreferredLane(trailIndex),
@@ -2484,7 +2705,7 @@ export class RunnerEngine {
       coin.mesh.position.set(LANES[lane], coin.baseY, z)
       coin.mesh.rotation.y = 0
     })
-    this.recycledGroundCoinCount = this.coins.length - routeCoinCount
+    this.recycledGroundCoinCount = this.coins.length - AIR_COIN_COUNT - routeCoinCount
     this.recycledGroundCoinLane = groundCoinTrailLane
     this.updateTrackActorVisibility()
     this.syncCoinInstances()
@@ -2525,12 +2746,77 @@ export class RunnerEngine {
     hazard.visual.visible = kind !== 'block'
     hazard.visual.rotation.y = 0
     hazard.train.group.visible = kind === 'block'
-    this.lastHazardLane = lane
-    this.lastHazardKind = kind
+    if (!hazard.oncoming) {
+      this.lastHazardLane = lane
+      this.lastHazardKind = kind
+    }
+  }
+
+  private dispatchOncomingTrain(initial = false) {
+    const train = this.oncomingTrains.find((candidate) => !candidate.active)
+    if (!train) return false
+    const variant = this.nextTrainTheme % TRAIN_PALETTES.length
+    const firstZ = initial ? -42 : -148
+    const firstLane = initial ? 2 : (this.nextTrainTheme + 1) % LANES.length
+    const obstacles = [
+      ...this.roofRoutes.map((route) => ({
+        lane: route.lane,
+        oncoming: false,
+        minZ: route.group.position.z + ROUTE_DOWN_BACK,
+        maxZ: route.group.position.z + ROUTE_UP_FRONT,
+      })),
+      ...this.hazards.filter((hazard) => hazard.active).map((hazard) => ({
+        lane: hazard.lane,
+        oncoming: hazard.oncoming,
+        ...this.getHazardLongitudinalBounds(hazard),
+      })),
+    ]
+    const searchDepth = initial ? 38 : 112
+    for (let z = firstZ; z > firstZ - searchDepth; z -= 6) {
+      const bounds = this.getHazardCandidateBounds('block', z, variant, 'short', 1)
+      const reservation = getTrainReservation(bounds, TRAIN_LENGTH_SYSTEM.despawnSafetyZ)
+      const encounter = getEncounterWindow(bounds, PLAYER_Z, ONCOMING_EXTRA_TRAVEL)
+      for (let offset = 0; offset < LANES.length; offset += 1) {
+        const lane = (firstLane + offset) % LANES.length
+        if (this.powerPickup.visible && this.powerPickup.position.x === LANES[lane] &&
+          this.powerPickup.position.z >= reservation.minZ - 5 &&
+          this.powerPickup.position.z <= reservation.maxZ + 5) continue
+        if (obstacles.some((other) => other.lane === lane && (
+          other.oncoming ||
+          longitudinalBoundsOverlap(reservation, other, TRAIN_LENGTH_SYSTEM.minSameLaneGap)
+        ))) continue
+        // At least one neighboring lane stays clear around the entire pass.
+        const hasExit = LANES.some((_, candidateLane) => Math.abs(candidateLane - lane) === 1 &&
+          !obstacles.some((other) => other.lane === candidateLane &&
+            windowsOverlap(
+              encounter,
+              getEncounterWindow(other, PLAYER_Z, other.oncoming ? ONCOMING_EXTRA_TRAVEL : 0),
+              8,
+            )))
+        if (!hasExit) continue
+        this.updateHazard(train, 'block', lane, z, variant, 1, 'short')
+        train.group.name = 'oncoming-service'
+        this.nextTrainTheme += 1
+        return true
+      }
+    }
+    return false
+  }
+
+  private nearbyOncomingLane(): RunnerLane | null {
+    if (this.status !== 'playing' || this.powers.has('jetpack')) return null
+    for (const train of this.oncomingTrains) {
+      if (!train.active) continue
+      const encounter = getEncounterWindow(this.getHazardLongitudinalBounds(train), PLAYER_Z, ONCOMING_EXTRA_TRAVEL)
+      if (encounter.entry <= Math.max(27, this.speed * 1.4) && encounter.exit > 0) {
+        return train.lane as RunnerLane
+      }
+    }
+    return null
   }
 
   private recycleHazard(hazard: Hazard) {
-    const farthestZ = Math.min(...this.hazards.map((item) => item.group.position.z))
+    const farthestZ = Math.min(...this.hazards.filter((item) => !item.oncoming).map((item) => item.group.position.z))
     const roll = Math.random()
     let kind: HazardKind = roll < 0.36 ? 'jump' : roll < 0.68 ? 'slide' : 'block'
     if (kind === this.lastHazardKind && Math.random() < 0.54) {
@@ -2571,7 +2857,7 @@ export class RunnerEngine {
   private recycleCoin(coin: Coin) {
     let farthestZ = Number.POSITIVE_INFINITY
     for (const item of this.coins) {
-      if (!item.route && item !== coin) farthestZ = Math.min(farthestZ, item.mesh.position.z)
+      if (!item.route && !item.flight && item !== coin) farthestZ = Math.min(farthestZ, item.mesh.position.z)
     }
     const sequenceIndex = this.recycledGroundCoinCount
     const trailOffset = sequenceIndex % READABILITY_PLACEMENT.coinTrailLength
@@ -2588,6 +2874,7 @@ export class RunnerEngine {
     this.recycledGroundCoinCount += 1
     coin.lane = lane
     coin.collected = false
+    coin.magnetPull = 0
     coin.mesh.visible = true
     coin.baseY = this.getRouteSurfaceAtWorldZ(lane, z) + 1.08
     coin.mesh.position.set(LANES[lane], coin.baseY, z)
@@ -2607,10 +2894,12 @@ export class RunnerEngine {
           maxZ: z + ROUTE_UP_FRONT + TRAIN_LENGTH_SYSTEM.headTailSafetyMargin,
         }
         let score = this.hazards.filter((hazard) => (
-          hazard.lane === lane &&
+          hazard.active && hazard.lane === lane &&
           longitudinalBoundsOverlap(
             candidateBounds,
-            this.getHazardLongitudinalBounds(hazard),
+            hazard.oncoming
+              ? getTrainReservation(this.getHazardLongitudinalBounds(hazard), TRAIN_LENGTH_SYSTEM.despawnSafetyZ)
+              : this.getHazardLongitudinalBounds(hazard),
             TRAIN_LENGTH_SYSTEM.minSameLaneGap,
           )
         )).length
@@ -3199,7 +3488,9 @@ export class RunnerEngine {
     this.speed = this.maxSpeedTestMode ? MAX_SPEED : getRunnerSpeed(this.elapsed, this.distance)
     const travel = this.speed * delta
     this.distance += travel
-    this.score = Math.floor(this.distance * 4.5) + this.coinCount * 25
+    if (this.powers.has('double')) this.bonusDistance += travel
+    this.score = Math.floor((this.distance + this.bonusDistance) * 4.5) + this.coinCount * 25 + this.bonusCoinScore
+    this.updatePowerTimers(delta)
 
     this.updateWorld(travel, delta)
     this.updatePlayer(delta, travel)
@@ -3252,7 +3543,7 @@ export class RunnerEngine {
     }
     for (const hazard of this.hazards) {
       const bounds = this.getHazardLongitudinalBounds(hazard)
-      hazard.group.visible = !isolated && bounds.maxZ > -HORIZON_LIMIT - TRAIN_LENGTH_SYSTEM.cullSafetyMargin &&
+      hazard.group.visible = hazard.active && !isolated && bounds.maxZ > -HORIZON_LIMIT - TRAIN_LENGTH_SYSTEM.cullSafetyMargin &&
         bounds.minZ < READABILITY_PLACEMENT.gameplayVisibleFarZ + TRAIN_LENGTH_SYSTEM.cullSafetyMargin
     }
   }
@@ -3283,14 +3574,21 @@ export class RunnerEngine {
       if (route.group.position.z > PLAYER_Z - ROUTE_DOWN_BACK + 7) this.recycleRoofRoute(route)
     })
     this.hazards.forEach((hazard) => {
-      hazard.group.position.z += travel
+      if (!hazard.active) return
+      hazard.group.position.z += travel * (hazard.oncoming ? 1 + ONCOMING_EXTRA_TRAVEL : 1)
       if (this.getHazardLongitudinalBounds(hazard).minZ > TRAIN_LENGTH_SYSTEM.despawnSafetyZ) {
-        this.recycleHazard(hazard)
+        if (hazard.oncoming) hazard.active = false
+        else this.recycleHazard(hazard)
       }
     })
+    if (!this.roofTestMode && this.distance >= this.nextTrainDispatch) {
+      this.nextTrainDispatch = this.distance + (this.dispatchOncomingTrain() ? 86 : 10)
+    }
+    this.updatePowerPickup(travel, delta)
     this.updateTrackActorVisibility()
 
     this.coins.forEach((coin) => {
+      if (coin.flight && !coin.mesh.visible) return
       if (coin.route && coin.localZ !== undefined) {
         coin.lane = coin.route.lane
         coin.mesh.position.x = LANES[coin.route.lane]
@@ -3298,22 +3596,31 @@ export class RunnerEngine {
       } else {
         coin.mesh.position.z += travel
       }
+      this.updateCoinAttraction(coin, delta)
       coin.mesh.rotation.y += delta * 5.6
       coin.mesh.rotation.z = Math.sin(this.elapsed * 2.2 + coin.mesh.position.z) * 0.08
       coin.mesh.position.y = coin.baseY + Math.sin(this.elapsed * 5.5 + coin.mesh.position.z * 0.16) * 0.08
     })
     // Advance the full pool first. Appending a trail behind positions that
     // have not advanced yet would shorten the buffer on long frames.
-    const expired = this.coins.filter((coin) => !coin.route && coin.mesh.position.z > GROUND_COIN_REAR_Z)
+    const expired = this.coins.filter((coin) => !coin.route && !coin.flight &&
+      coin.mesh.position.z > GROUND_COIN_REAR_Z)
     if (expired.length > 1) expired.sort((a, b) => b.mesh.position.z - a.mesh.position.z)
     for (const coin of expired) this.recycleCoin(coin)
+    if (this.powers.has('jetpack')) {
+      this.nextAirCoinZ += travel
+      for (const coin of this.coins) {
+        if (coin.flight && coin.mesh.position.z > GROUND_COIN_REAR_Z) this.placeAirCoin(coin)
+      }
+    }
     this.syncCoinInstances()
 
     this.updateEffects(delta)
   }
 
   private updatePlayer(delta: number, travel: number) {
-    const xDelta = this.targetX - this.player.position.x
+    const previousPlayerX = this.player.position.x
+    const xDelta = this.targetX - previousPlayerX
     this.player.position.x += xDelta * Math.min(1, delta * 17.5)
     this.laneVisualLean = damp(
       this.laneVisualLean,
@@ -3385,39 +3692,15 @@ export class RunnerEngine {
       this.triggerLandingEffect()
     }
 
-    const previousFeetY = this.jumpMotion.airborne
-      ? this.jumpMotion.takeoffHeight + this.jumpMotion.height
-      : this.player.position.y
-    const landingSurface = this.getLandingSurfaceAtWorldZ(PLAYER_Z)
-    const jumpStep = stepJumpMotion(this.jumpMotion, delta, landingSurface.height)
-    this.jumpMotion = jumpStep.state
-    const nextFeetY = this.jumpMotion.airborne
-      ? this.jumpMotion.takeoffHeight + this.jumpMotion.height
-      : landingSurface.height
-    const landedOnMovingRamp = !jumpStep.landed && this.jumpMotion.airborne &&
-      didDescendingFeetCrossMovingRamp(
-        previousFeetY,
-        nextFeetY,
-        this.jumpMotion.velocity,
-        this.previousLandingSurface,
-        landingSurface,
-      )
-    if (landedOnMovingRamp) this.jumpMotion = createGroundedJumpMotion()
-    if (jumpStep.landed || landedOnMovingRamp) {
-      this.surfaceHeight = landingSurface.height
-      this.previousSurfaceHeight = landingSurface.height
-      if (landingSurface.height > 0) {
-        this.supportLaneIndex = landingSurface.lane as RunnerLane
-        this.surfaceTransitionKind = this.supportLaneIndex === this.laneIndex
-          ? 'same-lane'
-          : 'roof-to-roof'
-        this.elevatedTransfer.active = false
-      }
-      this.landingElapsed = 0
-      this.triggerLandingEffect()
-    }
-    else if (!this.jumpMotion.airborne) {
-      this.landingElapsed = Math.min(LANDING_TOTAL_DURATION, this.landingElapsed + delta)
+    if (this.powers.has('jetpack')) {
+      this.surfaceHeight = 0
+      this.jumpMotion.height = damp(this.player.position.y, JETPACK_HEIGHT, 8, delta)
+      this.jumpMotion.takeoffHeight = 0
+      this.jumpMotion.elapsed = 0.29
+      this.jumpMotion.airborne = true
+      this.landingElapsed = LANDING_TOTAL_DURATION
+    } else {
+      this.updatePlayerLanding(delta, travel, previousPlayerX)
     }
 
     this.fallbackSlideTimer = Math.max(0, this.fallbackSlideTimer - delta)
@@ -3432,9 +3715,6 @@ export class RunnerEngine {
     this.player.position.y = this.jumpMotion.airborne
       ? this.jumpMotion.takeoffHeight + this.jumpMotion.height
       : this.surfaceHeight
-    this.previousLandingSurface.lane = landingSurface.lane
-    this.previousLandingSurface.height = landingSurface.height
-    this.previousLandingSurface.kind = landingSurface.kind
     const rampLean = this.surfaceHeight > 0 && this.surfaceHeight < TRAIN_ROOF_HEIGHT - 0.04
       ? THREE.MathUtils.clamp(
         (this.surfaceHeight - this.previousSurfaceHeight) / Math.max(delta, 1 / 120) * 0.012,
@@ -3463,7 +3743,8 @@ export class RunnerEngine {
     this.updatePlayerShadow(this.jumpMotion.height, landingCompression)
 
     if (this.cameraViewMode === 'runner-pov') return
-    const targetY = CHASE_CAMERA.groundHeight + this.surfaceHeight * CHASE_CAMERA.surfaceHeightFactor
+    const flightHeight = this.powers.has('jetpack') || this.jetpackGrace > 0 ? this.player.position.y * 0.71 : 0
+    const targetY = CHASE_CAMERA.groundHeight + this.surfaceHeight * CHASE_CAMERA.surfaceHeightFactor + flightHeight
     const targetX = this.player.position.x * CHASE_CAMERA.lateralPositionFactor
     const followX = damp(this.camera.position.x, targetX, 4.9, delta)
     const horizontalHalfWidth = (CHASE_CAMERA.positionZ - PLAYER_Z) * this.camera.aspect *
@@ -3477,6 +3758,42 @@ export class RunnerEngine {
     this.camera.position.y = damp(this.camera.position.y, targetY, 3.8, delta)
     this.camera.position.z = CHASE_CAMERA.positionZ
     this.aimChaseCamera()
+  }
+
+  private updatePlayerLanding(delta: number, travel: number, previousPlayerX: number) {
+    if (!this.jumpMotion.airborne) {
+      this.landingElapsed = Math.min(LANDING_TOTAL_DURATION, this.landingElapsed + delta)
+      return
+    }
+
+    const playerX = this.player.position.x
+    const sampleSurface = (framePosition: number) => this.getLandingSurfaceAtWorldZ(
+      PLAYER_Z,
+      THREE.MathUtils.lerp(previousPlayerX, playerX, framePosition),
+      travel * (1 - framePosition),
+    )
+    const jumpStep = stepJumpMotion(this.jumpMotion, delta, 0, sampleSurface)
+    this.jumpMotion = jumpStep.state
+    if (!jumpStep.landed) return
+
+    const impact = sampleSurface(jumpStep.landedAt ?? 1)
+    const impactLane = impact.lane as RunnerLane
+    const impactHeight = impact.height
+    const endSurface = sampleSurface(1)
+    // The ramp keeps moving during the remainder of the frame after impact.
+    const height = endSurface.lane === impactLane ? endSurface.height : impactHeight
+    this.surfaceHeight = height
+    this.previousSurfaceHeight = height
+    if (height > 0) {
+      this.supportLaneIndex = impactLane
+      this.surfaceTransitionKind = impactLane === this.laneIndex ? 'same-lane' : 'roof-to-roof'
+      this.elevatedTransfer.active = false
+    }
+    this.landingElapsed = 0
+    this.triggerLandingEffect()
+    if (this.powers.has('pogo')) {
+      this.jumpMotion = tryStartJump(this.jumpMotion, height, POGO_VELOCITY).state
+    }
   }
 
   private aimChaseCamera() {
@@ -3497,9 +3814,10 @@ export class RunnerEngine {
     const playing = this.status === 'playing'
     const crouchBlend = playing ? this.crouchVisualBlend : 0
     const jumpHeight = playing ? this.jumpMotion.height : 0
+    const jumpFollow = this.powers.has('jetpack') || this.jetpackGrace > 0 ? 0.78 : RUNNER_POV_CAMERA.jumpFollow
     const targetY = RUNNER_POV_CAMERA.eyeHeight +
       this.surfaceHeight * RUNNER_POV_CAMERA.surfaceFollow +
-      jumpHeight * RUNNER_POV_CAMERA.jumpFollow - crouchBlend * RUNNER_POV_CAMERA.crouchDrop
+      jumpHeight * jumpFollow - crouchBlend * RUNNER_POV_CAMERA.crouchDrop
     this.camera.position.x = damp(this.camera.position.x, this.player.position.x, RUNNER_POV_CAMERA.followRate, delta)
     this.camera.position.y = damp(this.camera.position.y, targetY, RUNNER_POV_CAMERA.followRate, delta)
     this.camera.position.z = RUNNER_POV_CAMERA.positionZ
@@ -3531,8 +3849,10 @@ export class RunnerEngine {
     if (this.trainDiagnosticMode?.includes('isolated') ||
       this.trainDiagnosticMode?.includes('composition')) return
     const playerX = this.player.position.x
-    for (const hazard of this.hazards) {
-      if (hazard.hit) continue
+    this.collectPowerUp()
+    const jetpackSafe = this.powers.has('jetpack') || this.jetpackGrace > 0
+    if (!jetpackSafe) for (const hazard of this.hazards) {
+      if (!hazard.active || hazard.hit) continue
       const xDistance = Math.abs(LANES[hazard.lane] - playerX)
       const insideLongitudinalCollider = hazard.kind === 'block'
         ? Math.abs(hazard.group.position.z - PLAYER_Z) <
@@ -3565,7 +3885,7 @@ export class RunnerEngine {
       }
     }
 
-    if (this.surfaceTransitionKind === 'unsupported') {
+    if (!jetpackSafe && this.surfaceTransitionKind === 'unsupported') {
       const targetRouteSurface = this.getRouteSurfaceAtWorldZ(this.laneIndex, PLAYER_Z)
       if (
         targetRouteSurface > 0.62 &&
@@ -3578,17 +3898,19 @@ export class RunnerEngine {
     }
 
     for (const coin of this.coins) {
-      if (coin.collected) continue
-      if (
+      if (coin.collected || !coin.mesh.visible || (coin.flight && !this.powers.has('jetpack'))) continue
+      if (coin.magnetPull > 0.88 || (
         Math.abs(coin.mesh.position.z - PLAYER_Z) < 1.18 &&
         Math.abs(coin.mesh.position.x - playerX) < 0.92 &&
         Math.abs(coin.mesh.position.y - (this.player.position.y + 1.05)) < 1.45
-      ) {
-        this.triggerCoinBurst(coin.mesh.position)
+      )) {
+        this.triggerCoinBurst(coin.magnetPull > 0.88 ? this.player.position : coin.mesh.position)
         coin.collected = true
         coin.mesh.visible = false
         this.coinCount += 1
-        this.score += 25
+        const boosted = this.powers.has('double')
+        if (boosted) this.bonusCoinScore += 25
+        this.score += boosted ? 50 : 25
         this.options.onCoin()
       }
     }
@@ -3607,7 +3929,9 @@ export class RunnerEngine {
       coins: this.coinCount,
       distance: Math.floor(this.distance),
       speed: this.speed,
-      multiplier: Math.min(5, 1 + Math.floor(this.distance / 300)),
+      multiplier: Math.min(5, 1 + Math.floor(this.distance / 300)) * (this.powers.has('double') ? 2 : 1),
+      powerUps: this.powers.snapshot(),
+      oncomingLane: this.nearbyOncomingLane(),
     }
   }
 

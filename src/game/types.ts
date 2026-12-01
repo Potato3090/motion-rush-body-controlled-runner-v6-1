@@ -1,3 +1,5 @@
+import type { PowerUpSnapshot } from './powerUpModel'
+
 export type GameStatus = 'menu' | 'countdown' | 'playing' | 'paused' | 'gameover'
 
 export type RunnerAction = 'left' | 'right' | 'jump' | 'slide'
@@ -12,6 +14,8 @@ export interface GameSnapshot {
   distance: number
   speed: number
   multiplier: number
+  powerUps: PowerUpSnapshot[]
+  oncomingLane: RunnerLane | null
 }
 
 export interface PoseSignal {

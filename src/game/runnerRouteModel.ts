@@ -62,29 +62,6 @@ export function resolveLandingSurfaceCandidate(
   return result
 }
 
-export function didDescendingFeetCrossMovingRamp(
-  previousFeetY: number,
-  nextFeetY: number,
-  nextVelocity: number,
-  previousSurface: LandingSurfaceCandidate,
-  currentSurface: LandingSurfaceCandidate,
-) {
-  if (
-    nextVelocity >= 0 ||
-    currentSurface.kind !== 'ramp' ||
-    !Number.isFinite(previousFeetY) ||
-    !Number.isFinite(nextFeetY) ||
-    !Number.isFinite(currentSurface.height)
-  ) return false
-
-  const previousSurfaceHeight = previousSurface.kind === 'ramp' &&
-    previousSurface.lane === currentSurface.lane
-    ? previousSurface.height
-    : 0
-  return previousFeetY >= previousSurfaceHeight - 1e-6 &&
-    nextFeetY <= currentSurface.height + 1e-6
-}
-
 /** Grounded roof-to-roof lane changes are valid top traversal, not side impacts. */
 export function isValidAdjacentRoofTransfer(
   airborne: boolean,

@@ -30,19 +30,22 @@ export interface JumpRequestResult {
 export interface JumpStepResult {
   state: JumpMotionState
   landed: boolean
+  landedAt?: number
 }
 
 export function createGroundedJumpMotion(): JumpMotionState {
   return { takeoffHeight: 0, height: 0, velocity: 0, airborne: false, elapsed: 0 }
 }
 
-export function tryStartJump(state: JumpMotionState, takeoffHeight = 0): JumpRequestResult {
+export function tryStartJump(
+  state: JumpMotionState, takeoffHeight = 0, launchVelocity = JUMP_INITIAL_VELOCITY,
+): JumpRequestResult {
   if (state.airborne) return { state, started: false }
   return {
     state: {
       takeoffHeight: Number.isFinite(takeoffHeight) ? takeoffHeight : 0,
       height: 0,
-      velocity: JUMP_INITIAL_VELOCITY,
+      velocity: launchVelocity,
       airborne: true,
       elapsed: 0,
     },
@@ -58,6 +61,7 @@ export function stepJumpMotion(
   state: JumpMotionState,
   deltaSeconds: number,
   landingSurfaceHeight = 0,
+  sampleSurface?: (framePosition: number) => { height: number; lane: number; kind: 'ground' | 'ramp' | 'roof' },
 ): JumpStepResult {
   if (!state.airborne || !Number.isFinite(deltaSeconds) || deltaSeconds <= 0) {
     return { state, landed: false }
@@ -66,12 +70,17 @@ export function stepJumpMotion(
   let height = state.height
   let velocity = state.velocity
   let elapsed = state.elapsed
-  let remaining = Math.min(deltaSeconds, 0.05)
+  const frameTime = Math.min(deltaSeconds, 0.05)
+  let remaining = frameTime
   const safeLandingSurfaceHeight = Number.isFinite(landingSurfaceHeight)
     ? landingSurfaceHeight
     : 0
 
-  while (remaining > 0) {
+  const initialSurface = sampleSurface?.(0)
+  let previousFloor = initialSurface?.height ?? safeLandingSurfaceHeight
+  let previousLane = initialSurface?.lane
+  let previousKind = initialSurface?.kind
+  while (remaining > 1e-8) {
     const step = Math.min(MAX_PHYSICS_STEP, remaining)
     const gravity = velocity > 0 ? JUMP_ASCENT_GRAVITY : JUMP_DESCENT_GRAVITY
     const nextVelocity = Math.max(-MAX_FALL_SPEED, velocity - gravity * step)
@@ -83,13 +92,24 @@ export function stepJumpMotion(
     elapsed += step
     remaining -= step
 
-    if (
-      velocity < 0 &&
-      previousWorldHeight >= safeLandingSurfaceHeight &&
-      nextWorldHeight <= safeLandingSurfaceHeight
-    ) {
-      return { state: createGroundedJumpMotion(), landed: true }
+    const framePosition = 1 - remaining / frameTime
+    const surface = sampleSurface?.(framePosition)
+    const floor = surface?.height ?? safeLandingSurfaceHeight
+    // A continuous incline may sweep through the feet between samples. A
+    // train's vertical front or a high side entry must never teleport them up.
+    const continuousRamp = surface && (
+      (surface.kind === 'ramp' && floor < 0.35) ||
+      (surface.lane === previousLane && previousFloor > 0 && floor > 0 &&
+        (surface.kind === 'ramp' || previousKind === 'ramp') &&
+        Math.abs(previousFloor - floor) < 0.4)
+    )
+    if (velocity < 0 && previousWorldHeight >= (continuousRamp ? previousFloor : floor) - 1e-6 &&
+      nextWorldHeight <= floor + 1e-6) {
+      return { state: createGroundedJumpMotion(), landed: true, landedAt: framePosition }
     }
+    previousFloor = floor
+    previousLane = surface?.lane
+    previousKind = surface?.kind
   }
 
   return {

@@ -90,16 +90,18 @@ export class TransitModels {
   private readonly models = new Map<string, THREE.BufferGeometry>()
 
   constructor(
-    scene: THREE.Group,
+    scenes: readonly THREE.Group[],
     readonly surfaceAtlas: THREE.Texture,
     readonly sky: THREE.Texture,
     readonly reflection: THREE.Texture,
     private readonly runner: THREE.Group,
     readonly runnerClips: readonly THREE.AnimationClip[],
   ) {
-    scene.updateMatrixWorld(true)
-    for (const root of scene.children) {
-      if (!root.name.startsWith('avatar-')) this.models.set(root.name, flatten(root))
+    for (const scene of scenes) {
+      scene.updateMatrixWorld(true)
+      for (const root of scene.children) {
+        if (!root.name.startsWith('avatar-')) this.models.set(root.name, flatten(root))
+      }
     }
   }
 
@@ -146,10 +148,11 @@ export function loadTransitModels() {
   library ??= Promise.all([
     new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(`${folder}motion-rush-transit.glb`),
     new GLTFLoader().loadAsync(`${folder}motion-rush-runner.glb`),
+    new GLTFLoader().loadAsync(`${folder}motion-rush-equipment.glb`),
     textures.loadAsync(`${folder}transit-surface.png`),
     textures.loadAsync(`${folder}transit-sky.png`),
     textures.loadAsync(`${folder}transit-reflection.png`),
-  ]).then(([{ scene }, runner, surfaceAtlas, sky, reflection]) => {
+  ]).then(([{ scene }, runner, equipment, surfaceAtlas, sky, reflection]) => {
     surfaceAtlas.anisotropy = 4
     for (const texture of [sky, reflection]) {
       texture.mapping = THREE.EquirectangularReflectionMapping
@@ -157,7 +160,7 @@ export function loadTransitModels() {
       texture.minFilter = THREE.LinearFilter
       texture.generateMipmaps = false
     }
-    return new TransitModels(scene, surfaceAtlas, sky, reflection, runner.scene, runner.animations)
+    return new TransitModels([scene, equipment.scene], surfaceAtlas, sky, reflection, runner.scene, runner.animations)
   })
     .catch((error: unknown) => {
       library = undefined

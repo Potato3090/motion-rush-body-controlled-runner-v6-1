@@ -1,10 +1,10 @@
-export type Cue = 'three' | 'two' | 'one' | 'go' | 'coin' | 'impact'
+export type Cue = 'three' | 'two' | 'one' | 'go' | 'coin' | 'impact' | 'power'
 
 const COIN_STREAK_GAP = 0.64
 const COIN_STREAK_RANGE = 16
 const COIN_STREAK_DECAY = 0.855
 
-const cues: Cue[] = ['three', 'two', 'one', 'go', 'coin', 'impact']
+const cues: Cue[] = ['three', 'two', 'one', 'go', 'coin', 'impact', 'power']
 
 export class TransitAudio {
   private context?: AudioContext

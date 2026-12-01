@@ -4,7 +4,6 @@ import {
   ROUTE_ROOF_HEIGHT,
   areRoofHeightsCompatible,
   clearsTrainRoofTop,
-  didDescendingFeetCrossMovingRamp,
   getRouteSurfaceHeight,
   isInsideLongitudinalRoofFootprint,
   isSafelyAboveTrainRoof,
@@ -174,28 +173,6 @@ assert.equal(
   'a side impact outside the roof footprint remains unsupported',
 )
 
-assert.equal(
-  didDescendingFeetCrossMovingRamp(
-    1.1,
-    1,
-    -4,
-    { lane: 1, height: 0.8, kind: 'ramp' },
-    { lane: 1, height: 1.2, kind: 'ramp' },
-  ),
-  true,
-  'a descending runner lands when a moving ramp top sweeps through the feet',
-)
-assert.equal(
-  didDescendingFeetCrossMovingRamp(
-    1.1,
-    1,
-    2,
-    { lane: 1, height: 0.8, kind: 'ramp' },
-    { lane: 1, height: 1.2, kind: 'ramp' },
-  ),
-  false,
-  'an ascending runner must not snap onto a ramp',
-)
 assert.deepEqual(
   resolveLandingSurfaceCandidate(Number.NaN, roofHalfWidth, laneCenters, [0, 1, 0]),
   { lane: 0, height: 0, kind: 'ground' },
