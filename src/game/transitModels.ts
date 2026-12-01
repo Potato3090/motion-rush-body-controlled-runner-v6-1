@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { setStreamBand } from './worldPresentation'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import {
   MATERIAL_ENVIRONMENT_RESPONSE_MAX,
@@ -93,9 +94,29 @@ export class TransitModels {
     readonly surfaceAtlas: THREE.Texture,
     readonly sky: THREE.Texture,
     readonly reflection: THREE.Texture,
+    private readonly runner: THREE.Group,
+    readonly runnerClips: readonly THREE.AnimationClip[],
   ) {
     scene.updateMatrixWorld(true)
-    for (const root of scene.children) this.models.set(root.name, flatten(root))
+    for (const root of scene.children) {
+      if (!root.name.startsWith('avatar-')) this.models.set(root.name, flatten(root))
+    }
+  }
+
+  createRunner() {
+    const runner = cloneSkeleton(this.runner)
+    runner.traverse((node) => {
+      if (!(node instanceof THREE.SkinnedMesh)) return
+      node.geometry = node.geometry.clone()
+      node.material = Array.isArray(node.material)
+        ? node.material.map((material) => material.clone())
+        : node.material.clone()
+      node.castShadow = true
+      node.receiveShadow = true
+      // The sampled action poses can extend beyond the neutral pose's bounds.
+      node.frustumCulled = false
+    })
+    return runner
   }
 
   compose(placements: readonly TransitPlacement[]) {
@@ -124,10 +145,11 @@ export function loadTransitModels() {
   const textures = new THREE.TextureLoader()
   library ??= Promise.all([
     new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(`${folder}motion-rush-transit.glb`),
+    new GLTFLoader().loadAsync(`${folder}motion-rush-runner.glb`),
     textures.loadAsync(`${folder}transit-surface.png`),
     textures.loadAsync(`${folder}transit-sky.png`),
     textures.loadAsync(`${folder}transit-reflection.png`),
-  ]).then(([{ scene }, surfaceAtlas, sky, reflection]) => {
+  ]).then(([{ scene }, runner, surfaceAtlas, sky, reflection]) => {
     surfaceAtlas.anisotropy = 4
     for (const texture of [sky, reflection]) {
       texture.mapping = THREE.EquirectangularReflectionMapping
@@ -135,7 +157,7 @@ export function loadTransitModels() {
       texture.minFilter = THREE.LinearFilter
       texture.generateMipmaps = false
     }
-    return new TransitModels(scene, surfaceAtlas, sky, reflection)
+    return new TransitModels(scene, surfaceAtlas, sky, reflection, runner.scene, runner.animations)
   })
     .catch((error: unknown) => {
       library = undefined

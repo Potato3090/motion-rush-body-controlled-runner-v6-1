@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { CRUISE_SPEED, ENTRY_SPEED, MAX_SPEED, SPEED_STEP_DISTANCE, getRunnerSpeed } from './runnerPace'
 import { applyWorldPresentation, createPresentationDepth, HORIZON_LIMIT, setStreamBand, type StreamBand } from './worldPresentation'
 import { SURFACE_TILE_ATTRIBUTE, TransitModels, type TransitPlacement } from './transitModels'
+import { RunnerAnimation } from './runnerAnimation'
 import type { CameraViewMode } from './presentationSettings'
 import type { GameSnapshot, GameStatus, RunnerAction, RunnerLane } from './types'
 import {
@@ -15,10 +16,7 @@ import {
 import {
   PLAYER_CHARACTER,
   damp,
-  getCharacterPose,
   getJumpShadowHeightRatio,
-  type CharacterPose,
-  type CharacterPoseInput,
 } from './playerCharacterModel'
 import {
   areRoofHeightsCompatible,
@@ -213,7 +211,7 @@ const CHASE_CAMERA = {
 const TRACK_RECYCLE_Z = CHASE_CAMERA.positionZ + TRACK_LENGTH / 2 + 1.5
 const TRACK_DRESSING_FADE: StreamBand = [35, 75, 3]
 const RUNNER_POV_CAMERA = {
-  eyeHeight: PLAYER_CHARACTER.visualFootOffset + PLAYER_CHARACTER.visualHeight * 0.88 + 1.00,
+  eyeHeight: 3.155,
   crouchDrop: PLAYER_CHARACTER.crouchPelvisDrop * PLAYER_CHARACTER.visualScale * 0.42,
   positionZ: PLAYER_Z - 0.04,
   lookDown: 4.45,
@@ -663,34 +661,9 @@ export class RunnerEngine {
   private readonly playerVisual = new THREE.Group()
   private playerShadow?: THREE.Mesh
   private landingRing?: THREE.Mesh
-  private readonly playerParts: {
-    pelvis?: THREE.Object3D
-    torso?: THREE.Object3D
-    head?: THREE.Object3D
-    leftShoulder?: THREE.Object3D
-    rightShoulder?: THREE.Object3D
-    leftElbow?: THREE.Object3D
-    rightElbow?: THREE.Object3D
-    leftHip?: THREE.Object3D
-    rightHip?: THREE.Object3D
-    leftKnee?: THREE.Object3D
-    rightKnee?: THREE.Object3D
-    leftAnkle?: THREE.Object3D
-    rightAnkle?: THREE.Object3D
-  } = {}
+  private characterAnimation!: RunnerAnimation
   private crouchVisualBlend = 0
   private laneVisualLean = 0
-  private readonly characterPoseInput: CharacterPoseInput = {
-    elapsed: 0,
-    speed: ENTRY_SPEED,
-    crouch: 0,
-    airborne: false,
-    jumpVelocity: 0,
-    landing: 0,
-    laneLean: 0,
-    rampLean: 0,
-  }
-  private readonly characterPose: CharacterPose = getCharacterPose(this.characterPoseInput)
 
   private animationFrame = 0
   private status: GameStatus = 'menu'
@@ -860,6 +833,7 @@ export class RunnerEngine {
     this.playerVisual.scale.setScalar(PLAYER_CHARACTER.visualScale)
     this.crouchVisualBlend = 0
     this.laneVisualLean = 0
+    this.characterAnimation.reset('Run')
     this.surfaceHeight = 0
     this.previousSurfaceHeight = 0
     this.previousLandingSurface.lane = 1
@@ -956,10 +930,12 @@ export class RunnerEngine {
     this.destroyed = true
     cancelAnimationFrame(this.animationFrame)
     window.removeEventListener('resize', this.resize)
+    this.characterAnimation.dispose()
     const geometries = new Set<THREE.BufferGeometry>()
     const materials = new Set<THREE.Material>()
     this.scene.traverse((object) => {
       if (object instanceof THREE.InstancedMesh) object.dispose()
+      if (object instanceof THREE.SkinnedMesh) object.skeleton.dispose()
       if (object instanceof THREE.Mesh || object instanceof THREE.LineSegments) {
         geometries.add(object.geometry)
         if (Array.isArray(object.material)) object.material.forEach((item) => materials.add(item))
@@ -2081,46 +2057,9 @@ export class RunnerEngine {
 
     this.player.name = 'player-gameplay-root'
     this.playerVisual.name = 'player-visual-avatar-root'
-    const pivot = (
-      parent: THREE.Group, asset: string, x: number, y: number, z = 0,
-    ) => {
-      const joint = new THREE.Group()
-      joint.position.set(x, y, z)
-      const mesh = new THREE.Mesh(this.models.compose([{ asset: `avatar-${asset}` }]), this.cityMaterial)
-      mesh.name = `avatar-${asset}`
-      mesh.receiveShadow = true
-      mesh.castShadow = true
-      joint.add(mesh)
-      parent.add(joint)
-      return joint
-    }
-    const pelvis = pivot(this.playerVisual, 'pelvis', 0, 1.72)
-    const torso = pivot(pelvis, 'torso', 0, 0.18)
-    this.playerParts.pelvis = pelvis
-    this.playerParts.torso = torso
-    this.playerParts.head = pivot(torso, 'head', 0, 1.465)
-    for (const side of [-1, 1] as const) {
-      const shoulder = pivot(torso, 'shoulder', side * 0.606, 1.105)
-      shoulder.rotation.z = side * -0.084
-      const elbow = pivot(shoulder, 'elbow', 0, -0.76)
-      const hip = pivot(pelvis, 'hip', side * 0.31, 0)
-      const knee = pivot(hip, 'knee', 0, -0.8)
-      const ankle = pivot(knee, 'ankle', 0, -0.72)
-      if (side < 0) {
-        this.playerParts.leftShoulder = shoulder
-        this.playerParts.leftElbow = elbow
-        this.playerParts.leftHip = hip
-        this.playerParts.leftKnee = knee
-        this.playerParts.leftAnkle = ankle
-      } else {
-        this.playerParts.rightShoulder = shoulder
-        this.playerParts.rightElbow = elbow
-        this.playerParts.rightHip = hip
-        this.playerParts.rightKnee = knee
-        this.playerParts.rightAnkle = ankle
-      }
-    }
-
+    const avatar = this.models.createRunner()
+    this.playerVisual.add(avatar)
+    this.characterAnimation = new RunnerAnimation(avatar, this.models.runnerClips)
     this.playerVisual.scale.setScalar(PLAYER_CHARACTER.visualScale)
     this.playerVisual.position.y = PLAYER_CHARACTER.visualFootOffset
     this.player.add(this.playerVisual)
@@ -2761,7 +2700,7 @@ export class RunnerEngine {
     const delta = Math.min(rawDelta, 0.05)
 
     if (this.status === 'playing') this.updateGame(delta)
-    else this.updateIdle(delta)
+    else if (this.status === 'menu') this.updateIdle(delta)
 
     if (
       this.cameraViewMode === 'runner-pov' &&
@@ -3032,7 +2971,7 @@ export class RunnerEngine {
         maxY: playerVisualBounds.max.y,
       },
       playerCharacterSystem: {
-        architecture: 'grouped-mesh anatomical hierarchy; no SkinnedMesh, AnimationMixer, or root motion',
+        architecture: 'Blender armature, weighted skin and glTF actions',
         gameplayRoot: this.player.name,
         visualRoot: this.playerVisual.name,
         authoredHeight: PLAYER_CHARACTER.authoredHeight,
@@ -3042,10 +2981,9 @@ export class RunnerEngine {
         materialCount: playerMaterials.size,
         triangles: playerTriangles,
         shadowCasters: playerShadowCasters,
-        runPhase: this.characterPose.runPhase,
-        animationAllocations: 'pose input/output and transforms are cached; no per-frame geometry or object creation',
-        semanticReferences: ['pelvis', 'torso', 'head', 'leftHand', 'rightHand', 'leftFoot', 'rightFoot'],
-        replacementContract: 'gameplay root + visual root + pose input + semantic references + scale/offset',
+        clip: this.characterAnimation.state,
+        phase: this.characterAnimation.phase,
+        semanticReferences: ['Hips', 'Chest', 'Head', 'HandL', 'HandR', 'FootL', 'FootR'],
       },
       playerTrainScaleReference: {
         ...PLAYER_TRAIN_SCALE,
@@ -3279,27 +3217,8 @@ export class RunnerEngine {
     this.player.position.y = 0
     this.player.scale.set(1, 1, 1)
     this.player.rotation.set(0, 0, 0)
-    const poseInput = this.characterPoseInput
-    poseInput.elapsed = this.elapsed
-    poseInput.speed = 0
-    poseInput.crouch = 0
-    poseInput.airborne = false
-    poseInput.jumpVelocity = 0
-    poseInput.landing = 0
-    poseInput.laneLean = 0
-    poseInput.rampLean = 0
-    const pose = getCharacterPose(poseInput, this.characterPose)
-    pose.leftArm *= 0.24
-    pose.rightArm *= 0.24
-    pose.leftHip *= 0.24
-    pose.rightHip *= 0.24
-    pose.leftKnee *= 0.35
-    pose.rightKnee *= 0.35
-    pose.leftFoot *= 0.2
-    pose.rightFoot *= 0.2
-    pose.pelvisY *= 0.4
-    pose.torsoYaw *= 0.25
-    this.applyCharacterPose(pose)
+    this.playerVisual.rotation.set(0, 0, 0)
+    this.characterAnimation.update(delta, 'Idle', ENTRY_SPEED)
     this.updatePlayerShadow(0, 0)
     this.coins.forEach((coin) => {
       coin.mesh.rotation.y += delta * 2.1
@@ -3523,24 +3442,22 @@ export class RunnerEngine {
         0.075,
       )
       : 0
-    const poseInput = this.characterPoseInput
-    poseInput.elapsed = this.elapsed
-    poseInput.speed = this.speed
-    poseInput.crouch = this.crouchVisualBlend
-    poseInput.airborne = this.jumpMotion.airborne
-    poseInput.jumpVelocity = this.jumpMotion.velocity
-    poseInput.landing = landingCompression
-    poseInput.laneLean = this.laneVisualLean
-    poseInput.rampLean = rampLean
-    getCharacterPose(poseInput, this.characterPose)
-    this.applyCharacterPose(this.characterPose)
+    const clip = this.jumpMotion.airborne ? 'Jump'
+      : sliding ? 'Crouch'
+      : this.landingElapsed < LANDING_TOTAL_DURATION ? 'Land' : 'Run'
+    this.characterAnimation.update(delta, clip, this.speed, this.jumpMotion.elapsed, this.landingElapsed)
     this.playerVisual.rotation.z = damp(
       this.playerVisual.rotation.z,
       -this.laneVisualLean * 0.1,
       PLAYER_CHARACTER.actionBlendRate,
       delta,
     )
-    this.playerVisual.rotation.x = 0
+    this.playerVisual.rotation.x = damp(
+      this.playerVisual.rotation.x,
+      rampLean * 0.48,
+      PLAYER_CHARACTER.actionBlendRate,
+      delta,
+    )
     this.playerVisual.scale.setScalar(PLAYER_CHARACTER.visualScale)
     this.playerVisual.position.y = PLAYER_CHARACTER.visualFootOffset
     this.updatePlayerShadow(this.jumpMotion.height, landingCompression)
@@ -3591,46 +3508,6 @@ export class RunnerEngine {
       this.camera.position.y - RUNNER_POV_CAMERA.lookDown,
       RUNNER_POV_CAMERA.positionZ - RUNNER_POV_CAMERA.lookDistance,
     )
-  }
-
-  private applyCharacterPose(pose: CharacterPose) {
-    const parts = this.playerParts
-    if (parts.pelvis) {
-      parts.pelvis.position.set(pose.pelvisX, 1.72 + pose.pelvisY, 0)
-      parts.pelvis.rotation.set(0, pose.pelvisYaw, 0)
-    }
-    if (parts.torso) {
-      parts.torso.rotation.set(pose.torsoPitch, pose.torsoYaw, pose.torsoRoll)
-    }
-    if (parts.head) parts.head.rotation.set(pose.headPitch, -pose.torsoYaw * 0.58, -pose.torsoRoll * 0.45)
-    if (parts.leftShoulder) parts.leftShoulder.rotation.x = pose.leftArm
-    if (parts.rightShoulder) parts.rightShoulder.rotation.x = pose.rightArm
-    if (parts.leftElbow) parts.leftElbow.rotation.x = pose.leftElbow
-    if (parts.rightElbow) parts.rightElbow.rotation.x = pose.rightElbow
-    if (parts.leftHip) {
-      parts.leftHip.rotation.x = pose.leftHip
-      parts.leftHip.rotation.z = 0.035 + pose.leftKnee * 0.028
-    }
-    if (parts.rightHip) {
-      parts.rightHip.rotation.x = pose.rightHip
-      parts.rightHip.rotation.z = -0.035 - pose.rightKnee * 0.028
-    }
-    if (parts.leftKnee) {
-      parts.leftKnee.rotation.x = -pose.leftKnee
-      parts.leftKnee.rotation.z = -0.018
-    }
-    if (parts.rightKnee) {
-      parts.rightKnee.rotation.x = -pose.rightKnee
-      parts.rightKnee.rotation.z = 0.018
-    }
-    if (parts.leftAnkle) {
-      parts.leftAnkle.position.y = -0.72 + pose.leftFootLift
-      parts.leftAnkle.rotation.x = pose.leftFoot
-    }
-    if (parts.rightAnkle) {
-      parts.rightAnkle.position.y = -0.72 + pose.rightFootLift
-      parts.rightAnkle.rotation.x = pose.rightFoot
-    }
   }
 
   private updatePlayerShadow(jumpHeight: number, landingCompression: number) {
