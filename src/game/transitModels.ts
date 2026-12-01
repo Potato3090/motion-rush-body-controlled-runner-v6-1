@@ -1,0 +1,132 @@
+import * as THREE from 'three'
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import {
+  MATERIAL_ENVIRONMENT_RESPONSE_MAX,
+  MATERIAL_RESPONSE_ATTRIBUTE,
+} from './materialResponseModel'
+
+type Axes = [number, number, number]
+
+export interface TransitPlacement {
+  asset: string
+  position?: Axes
+  scale?: Axes
+  yaw?: number
+}
+
+function merge(parts: THREE.BufferGeometry[]) {
+  const mesh = mergeGeometries(parts)
+  parts.forEach((part) => part.dispose())
+  if (!mesh) throw new Error('Unable to combine the Blender model primitives')
+  return mesh
+}
+
+function floatVectors(attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) {
+  const values = new Float32Array(attribute.count * 3)
+  for (let vertex = 0; vertex < attribute.count; vertex += 1) {
+    values[vertex * 3] = attribute.getX(vertex)
+    values[vertex * 3 + 1] = attribute.getY(vertex)
+    values[vertex * 3 + 2] = attribute.getZ(vertex)
+  }
+  return new THREE.BufferAttribute(values, 3)
+}
+
+/** One draw call per assembled model. Bake the Blender material parameters into
+ * the city shader's existing per-vertex inputs without expanding indexed meshes. */
+function flatten(root: THREE.Object3D) {
+  const meshes: THREE.BufferGeometry[] = []
+  const inverse = root.matrixWorld.clone().invert()
+  root.traverse((node) => {
+    if (!(node instanceof THREE.Mesh) || !(node.material instanceof THREE.MeshStandardMaterial)) return
+    const source = node.geometry
+    const geometry = new THREE.BufferGeometry()
+    const position = source.getAttribute('position')
+    geometry.setAttribute('position', floatVectors(position))
+    geometry.setAttribute('normal', floatVectors(source.getAttribute('normal')))
+    geometry.setIndex(source.index?.clone() ?? new THREE.Uint32BufferAttribute(
+      Array.from({ length: position.count }, (_, index) => index),
+      1,
+    ))
+    geometry.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, node.matrixWorld))
+    const { color, metalness, roughness, emissiveIntensity, emissive } = node.material
+    const rgb = new Uint8Array(position.count * 3)
+    const pbr = new Uint8Array(position.count * 4)
+    const colorBytes = [color.r, color.g, color.b].map((value) => Math.round(value * 255))
+    const materialBytes = [
+      Math.round(roughness * 255),
+      Math.round(metalness * 255),
+      Math.round((0.65 + metalness * 0.6) / MATERIAL_ENVIRONMENT_RESPONSE_MAX * 255),
+      emissive.getHex() ? Math.round(Math.min(1, emissiveIntensity) * 255) : 0,
+    ]
+    for (let vertex = 0; vertex < position.count; vertex += 1) {
+      rgb.set(colorBytes, vertex * 3)
+      pbr.set(materialBytes, vertex * 4)
+    }
+    geometry.setAttribute('color', new THREE.Uint8BufferAttribute(rgb, 3, true))
+    geometry.setAttribute(MATERIAL_RESPONSE_ATTRIBUTE, new THREE.Uint8BufferAttribute(pbr, 4, true))
+    meshes.push(geometry)
+  })
+  const geometry = merge(meshes)
+  geometry.name = root.name
+  return geometry
+}
+
+export class TransitModels {
+  private readonly models = new Map<string, THREE.BufferGeometry>()
+
+  constructor(
+    scene: THREE.Group,
+    readonly surfaceGrain: THREE.Texture,
+    readonly sky: THREE.Texture,
+    readonly reflection: THREE.Texture,
+  ) {
+    scene.updateMatrixWorld(true)
+    for (const root of scene.children) this.models.set(root.name, flatten(root))
+  }
+
+  compose(placements: readonly TransitPlacement[]) {
+    const transform = new THREE.Object3D()
+    const meshes = placements.map(({ asset, position, yaw, scale }) => {
+      const geometry = this.models.get(asset)?.clone()
+      if (!geometry) throw new Error(`Blender model '${asset}' is missing`)
+      transform.position.set(...(position ?? [0, 0, 0]))
+      transform.rotation.y = yaw ?? 0
+      transform.scale.set(...(scale ?? [1, 1, 1]))
+      transform.updateMatrix()
+      return geometry.applyMatrix4(transform.matrix)
+    })
+    const geometry = meshes.length === 1 ? meshes[0] : merge(meshes)
+    geometry.computeBoundingBox()
+    geometry.computeBoundingSphere()
+    return geometry
+  }
+}
+
+let library: Promise<TransitModels> | undefined
+
+export function loadTransitModels() {
+  const folder = `${import.meta.env.BASE_URL}assets/`
+  const textures = new THREE.TextureLoader()
+  library ??= Promise.all([
+    new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(`${folder}motion-rush-transit.glb`),
+    textures.loadAsync(`${folder}transit-surface.png`),
+    textures.loadAsync(`${folder}transit-sky.png`),
+    textures.loadAsync(`${folder}transit-reflection.png`),
+  ]).then(([{ scene }, grain, sky, reflection]) => {
+    grain.wrapS = grain.wrapT = THREE.RepeatWrapping
+    for (const texture of [sky, reflection]) {
+      texture.mapping = THREE.EquirectangularReflectionMapping
+      texture.colorSpace = THREE.LinearSRGBColorSpace
+      texture.minFilter = THREE.LinearFilter
+      texture.generateMipmaps = false
+    }
+    return new TransitModels(scene, grain, sky, reflection)
+  })
+    .catch((error: unknown) => {
+      library = undefined
+      throw error
+    })
+  return library
+}

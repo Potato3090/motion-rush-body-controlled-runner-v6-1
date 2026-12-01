@@ -953,3 +953,23 @@ button:disabled { cursor: wait; opacity: .72; }
   .status-countdown .sensitivity-control,
   .status-paused .sensitivity-control { margin-top: 3px; padding: 5px 6px 4px; }
 }
+
+.game-loading {
+  min-height: 100dvh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: .75rem;
+  padding: 1.5rem;
+  text-align: center;
+  background: #182b36;
+  color: #fff3da;
+}
+
+.game-loading button {
+  padding: .6rem 1rem;
+  border: 1px solid currentColor;
+  border-radius: .45rem;
+  color: inherit;
+  background: #2a6877;
+}

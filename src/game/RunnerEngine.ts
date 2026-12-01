@@ -1,6 +1,5 @@
 import * as THREE from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { TransitModels, type TransitPlacement } from './transitModels'
 import type { CameraViewMode } from './presentationSettings'
 import type { GameSnapshot, GameStatus, RunnerAction, RunnerLane } from './types'
 import {
@@ -38,8 +37,6 @@ import {
 import {
   RAMP_VISUAL_ANGLE_RADIANS,
   RAMP_VISUAL_SHELL,
-  RAMP_VISUAL_SLOPE_LENGTH,
-  getRampVisualSurfaceHeight,
 } from './rampVisualModel'
 import {
   READABILITY_PLACEMENT,
@@ -54,7 +51,6 @@ import {
 } from './trainFormModel'
 import {
   TRAIN_FRONT_SYSTEM,
-  getTrainBogieCenters,
   getTrainDirectionYaw,
   getTrainFrontFamily,
   getTrainWheelPlacements,
@@ -72,10 +68,6 @@ import {
   type TrainModuleRole,
 } from './trainLengthModel'
 import {
-  TrainComponentGeometryCache,
-  createSectionedFrontShellGeometry,
-} from './trainFrontGeometry'
-import {
   CITY_DEPTH,
   createCityDepthLayout,
   normalizeCitySeed,
@@ -85,65 +77,38 @@ import {
   BUILDING_FAMILIES,
   getBuildingFamilyId,
   getBuildingFamilyMetrics,
-  getBuildingFamilyPreset,
   getSkylineSilhouette,
   type BuildingFamilyId,
   type BuildingFamilyPreset,
-  type SkylineSilhouettePreset,
 } from './buildingMassingModel'
 import {
   FACADE_FAMILIES,
-  getEntranceCenter,
   getFacadeFamily,
-  getRoofDetailPreset,
-  getWindowGrid,
-  type FacadeFamilyPreset,
 } from './buildingFacadeModel'
 import {
   MATERIAL_FAMILIES,
   MATERIAL_ENVIRONMENT_RESPONSE_MAX,
   MATERIAL_RESPONSE_ATTRIBUTE,
-  getMaterialFamily,
-  getMaterialResponseTuple,
-  type MaterialFamilyId,
 } from './materialResponseModel'
-import { GeometryQualityFactory } from './geometryQuality.js'
 import {
   EDGE_STANDARDS,
-  type GeometryDistanceBand,
 } from './geometryQualityModel.js'
 import {
   TRACK_SYSTEM,
   getRailCenterlines,
   getSleeperPositions,
-  getTrackDetailSleeperOffsets,
   getTrackDetailTileCenters,
   trackDetailIsVisible,
   trackDetailOverlapsFootprint,
 } from './trackSystemModel.js'
 import {
-  TrackGeometryCache,
-  createFastenerClipGeometry,
-  createRailProfileGeometry,
-  createTrackBedGeometry,
-} from './trackSystemGeometry.js'
-import {
   HAZARD_VISUAL_FAMILIES,
   getHazardVisualFamily,
-  type StaticHazardKind,
 } from './hazardVisualModel.js'
 import {
-  SHRUB_FAMILIES,
-  TREE_FAMILIES,
-  TREE_SIZES,
   compositionHasTree,
   getPlantingLayout,
-  type FoliageMassPreset,
-  type ShrubFamilyId,
-  type TreeFamilyId,
-  type TreeSizeId,
 } from './vegetationModel.js'
-import { VegetationGeometryCache } from './vegetationGeometry.js'
 
 type HazardKind = 'block' | 'jump' | 'slide'
 
@@ -164,7 +129,6 @@ interface TrainAssembly {
 interface Hazard {
   group: THREE.Group
   visual: THREE.Mesh
-  assetVisual?: THREE.Group
   train: TrainAssembly
   kind: HazardKind
   lane: number
@@ -294,12 +258,10 @@ const CITY_DEPTH_WORLD = {
   segmentSpacing: SCENERY_SPACING,
   segmentCount: 24,
 } as const
-const OVERHEAD_WIRE_HEIGHT = 11.55
 const OVERHEAD_GANTRY_HEIGHT = 11.85
 const OVERHEAD_GANTRY_TRACK_OFFSET = -7.4
 const OVERHEAD_GANTRY_COUNT = Math.floor(TRACK_SEGMENTS / 3)
 const OVERHEAD_GANTRY_RECYCLE_Z = CHASE_CAMERA.positionZ + TRACK_LENGTH * 3
-const BRIDGE_DECK_HEIGHT = 13.65
 const ELEVATED_TRANSFER_MAX_DISTANCE = 12
 const PROPORTIONS = {
   player: {
@@ -505,8 +467,6 @@ const WORLD_PALETTE = {
 // begins after six scenery segments, while the far edge sits just beyond the
 // far-city recycle boundary and comfortably inside the 500-unit camera plane.
 const ATMOSPHERE = {
-  textureWidth: 8,
-  textureHeight: 128,
   fogNear: SCENERY_SPACING * 6,
   fogFar: Math.min(CAMERA_FAR * 0.62, Math.abs(CITY_DEPTH.visibility.farBackCullZ) * 1.15),
 } as const
@@ -556,33 +516,6 @@ const CLOUD_PLACEMENTS = [
   rotation: number
 }[]
 
-const BUILDING_PALETTES = [
-  {
-    facade: 0xb58f82, roof: 0x81554d, base: 0x525d68, trim: 0xd2c8b8,
-    parapet: 0x596b76, window: 0x29485b, awning: 0x87979e, door: 0x536f78,
-  },
-  {
-    facade: 0x5d918a, roof: 0x49635f, base: 0x465c67, trim: 0xc9d0c7,
-    parapet: 0x536c72, window: 0x27495a, awning: 0x83999a, door: 0x55747a,
-  },
-  {
-    facade: 0xbba67d, roof: 0x82665b, base: 0x5d5f63, trim: 0xd9d0bf,
-    parapet: 0x68727a, window: 0x2c4858, awning: 0x9a9488, door: 0x60727a,
-  },
-  {
-    facade: 0x667f9e, roof: 0x475a6c, base: 0x3f5365, trim: 0xcbd1ce,
-    parapet: 0x536878, window: 0x253f54, awning: 0x778b98, door: 0x4d6877,
-  },
-  {
-    facade: 0x82909a, roof: 0x505b68, base: 0x465462, trim: 0xd0cdca,
-    parapet: 0x5d6274, window: 0x293f54, awning: 0x85838f, door: 0x596775,
-  },
-  {
-    facade: 0x75917e, roof: 0x52655b, base: 0x485b57, trim: 0xcdd0c2,
-    parapet: 0x5c7068, window: 0x294958, awning: 0x87978d, door: 0x5c746e,
-  },
-] as const
-
 const TRAIN_PALETTES = [
   {
     primary: 0xc89b35, secondary: 0x356b99, trim: 0xe9e6dc, roof: 0x405866,
@@ -606,16 +539,6 @@ const TRAIN_PALETTES = [
   },
 ] as const
 
-type TrainPalette = (typeof TRAIN_PALETTES)[number]
-
-interface ColoredGeometryPart {
-  geometry: THREE.BufferGeometry
-  color: number
-  family: MaterialFamilyId
-  position?: [number, number, number]
-  rotation?: [number, number, number]
-  scale?: [number, number, number]
-}
 
 interface CityDepthInstance {
   x: number
@@ -635,841 +558,7 @@ interface CityDepthRuntimeLayer {
   activeCount: number
 }
 
-const identityPosition: [number, number, number] = [0, 0, 0]
-const identityRotation: [number, number, number] = [0, 0, 0]
-const identityScale: [number, number, number] = [1, 1, 1]
-
-type BuildingPalette = (typeof BUILDING_PALETTES)[number]
-
-function appendCorridorWindow(
-  parts: ColoredGeometryPart[],
-  palette: BuildingPalette,
-  family: FacadeFamilyPreset,
-  side: -1 | 1,
-  wallX: number,
-  y: number,
-  z: number,
-  width: number,
-  height: number,
-) {
-  const corridorOffset = (depth: number) => wallX - side * depth
-  parts.push(
-    {
-      geometry: new THREE.BoxGeometry(0.035, height + 0.2, width + 0.2),
-      color: palette.base,
-      family: 'architecturalPanel',
-      position: [corridorOffset(0.018), y, z],
-    },
-    {
-      geometry: new THREE.BoxGeometry(0.03, height + family.frameWidth, width + family.frameWidth),
-      color: palette.trim,
-      family: 'paintedMetal',
-      position: [corridorOffset(0.043), y, z],
-    },
-    {
-      geometry: new THREE.BoxGeometry(0.026, height, width, 1, 1, 1),
-      color: palette.window,
-      family: 'stylizedGlass',
-      position: [corridorOffset(0.068), y, z],
-    },
-  )
-  if (family.id === 'office' && width > 0.92) {
-    parts.push({
-      geometry: new THREE.BoxGeometry(0.025, height, 0.045),
-      color: palette.trim,
-      family: 'paintedMetal',
-      position: [corridorOffset(0.083), y, z],
-    })
-  }
-  if (family.sill) {
-    parts.push({
-      geometry: new THREE.BoxGeometry(0.13, 0.07, width + 0.16),
-      color: palette.trim,
-      family: 'architecturalPanel',
-      position: [corridorOffset(0.07), y - height / 2 - 0.07, z],
-    })
-  }
-}
-
-function appendSideWindow(
-  parts: ColoredGeometryPart[],
-  palette: BuildingPalette,
-  family: FacadeFamilyPreset,
-  wallZ: number,
-  faceDirection: -1 | 1,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-) {
-  const faceZ = (depth: number) => wallZ + faceDirection * depth
-  parts.push(
-    {
-      geometry: new THREE.BoxGeometry(width + 0.18, height + 0.18, 0.035),
-      color: palette.base,
-      family: 'architecturalPanel',
-      position: [x, y, faceZ(0.018)],
-    },
-    {
-      geometry: new THREE.BoxGeometry(width + family.frameWidth, height + family.frameWidth, 0.03),
-      color: palette.trim,
-      family: 'paintedMetal',
-      position: [x, y, faceZ(0.043)],
-    },
-    {
-      geometry: new THREE.BoxGeometry(width, height, 0.026),
-      color: palette.window,
-      family: 'stylizedGlass',
-      position: [x, y, faceZ(0.068)],
-    },
-  )
-}
-
-function appendBuildingModelParts(
-  parts: ColoredGeometryPart[],
-  geometryQuality: GeometryQualityFactory,
-  distanceBand: GeometryDistanceBand,
-  preset: BuildingFamilyPreset,
-  paletteIndex: number,
-  side: -1 | 1,
-  buildingX: number,
-  buildingZ: number,
-  includeFoundation: boolean,
-  includeFacadeDetails: boolean,
-  silhouettePalette?: { facade: number; base: number; roof: number },
-  facadeParts: ColoredGeometryPart[] = parts,
-) {
-  const buildingPalette = BUILDING_PALETTES[paletteIndex % BUILDING_PALETTES.length]
-  const facadeFamily = getFacadeFamily(preset.id)
-  const facadeColor = silhouettePalette?.facade ?? buildingPalette.facade
-  const baseColor = silhouettePalette?.base ?? buildingPalette.base
-  const roofColor = silhouettePalette?.roof ?? buildingPalette.roof
-  const floorHeight = PROPORTIONS.building.floorHeight
-  const maxWidth = Math.max(...preset.masses.map((mass) => mass.width))
-
-  if (includeFoundation) {
-    const buildingFoundationWidth = maxWidth + WORLD_WIDTH.buildingFoundationPadding * 2
-    parts.push(
-      {
-        geometry: new THREE.BoxGeometry(
-          buildingFoundationWidth,
-          WORLD_WIDTH.foundationDepth,
-          WORLD_WIDTH.buildingFoundationLength,
-        ),
-        color: side < 0
-          ? WORLD_PALETTE.track.sideFoundationLeft
-          : WORLD_PALETTE.track.sideFoundationRight,
-        family: 'rawConcrete',
-        position: [
-          buildingX,
-          WORLD_WIDTH.buildingFoundationTop - WORLD_WIDTH.foundationDepth / 2,
-          buildingZ,
-        ],
-      },
-      {
-        geometry: new THREE.BoxGeometry(
-          buildingFoundationWidth + 0.36,
-          0.16,
-          WORLD_WIDTH.buildingFoundationLength + 0.36,
-        ),
-        color: side < 0
-          ? WORLD_PALETTE.track.buildingGroundLeft
-          : WORLD_PALETTE.track.buildingGroundRight,
-        family: 'asphalt',
-        position: [buildingX, WORLD_WIDTH.buildingFoundationTop - 0.08, buildingZ],
-      },
-    )
-  }
-
-  for (const mass of preset.masses) {
-    const massHeight = mass.floors * floorHeight
-    const massBaseY = PROPORTIONS.building.baseY + mass.baseFloor * floorHeight
-    const massX = buildingX + side * mass.outwardOffset
-    const massZ = buildingZ + mass.longitudinalOffset
-    parts.push({
-      geometry: geometryQuality.prism(
-        mass.width,
-        massHeight,
-        mass.depth,
-        'y',
-        distanceBand === 'mid' && mass.kind !== 'main'
-          ? 'intentionalHard'
-          : 'largeArchitectural',
-        { distanceBand },
-      ),
-      color: mass.kind === 'podium' ? baseColor : facadeColor,
-      family: mass.kind === 'podium' ? 'architecturalPanel' : 'paintedPlaster',
-      position: [massX, massBaseY + massHeight / 2, massZ],
-    })
-    if (includeFacadeDetails) {
-      const corridorWallX = massX - side * mass.width / 2
-      if (mass.baseFloor === 0) {
-        facadeParts.push(
-          {
-            geometry: new THREE.BoxGeometry(0.09, 0.44, mass.depth + 0.08),
-            color: baseColor,
-            family: 'architecturalPanel',
-            position: [corridorWallX - side * 0.045, PROPORTIONS.building.baseY + 0.22, massZ],
-          },
-          {
-            geometry: new THREE.BoxGeometry(0.08, 0.16, mass.depth + 0.14),
-            color: buildingPalette.trim,
-            family: 'architecturalPanel',
-            position: [
-              corridorWallX - side * 0.045,
-              PROPORTIONS.building.baseY + floorHeight - 0.08,
-              massZ,
-            ],
-          },
-        )
-      }
-      const tierTop = massBaseY + massHeight
-      facadeParts.push({
-        geometry: new THREE.BoxGeometry(0.075, facadeFamily.topBandHeight, mass.depth + 0.12),
-        color: mass.kind === 'podium' ? buildingPalette.trim : roofColor,
-        family: 'architecturalPanel',
-        position: [
-          corridorWallX - side * 0.04,
-          tierTop - facadeFamily.topBandHeight / 2,
-          massZ,
-        ],
-      })
-      if (facadeFamily.id === 'heavy-urban' && mass.floors >= 3) {
-        facadeParts.push({
-          geometry: new THREE.BoxGeometry(0.08, massHeight - 0.55, 0.18),
-          color: buildingPalette.trim,
-          family: 'architecturalPanel',
-          position: [corridorWallX - side * 0.045, massBaseY + massHeight / 2, massZ],
-        })
-      }
-    }
-  }
-
-  const topMass = preset.masses.reduce((highest, mass) => (
-    mass.baseFloor + mass.floors > highest.baseFloor + highest.floors ? mass : highest
-  ))
-  const buildingTop = PROPORTIONS.building.baseY + preset.totalFloors * floorHeight
-  const topX = buildingX + side * topMass.outwardOffset
-  const topZ = buildingZ + topMass.longitudinalOffset
-  if (preset.roofProfile === 'angled-cap') {
-    parts.push({
-      geometry: createTaperedPrismGeometry(
-        topMass.width + 0.28,
-        topMass.width * 0.72,
-        0.82,
-        topMass.depth + 0.28,
-      ),
-      color: roofColor,
-      family: 'darkCoatedMetal',
-      position: [topX, buildingTop, topZ],
-    })
-  } else {
-    const capInset = preset.roofProfile === 'step-cap' ? 0.12 : 0
-    const roofWidth = topMass.width + 0.45 - capInset
-    const roofDepth = topMass.depth + 0.45 - capInset
-    const roofDeckThickness = 0.14
-    const parapetHeight = PROPORTIONS.building.roofThickness - roofDeckThickness
-    const parapetThickness = 0.16
-    parts.push(
-      {
-        geometry: geometryQuality.prism(
-          roofWidth,
-          roofDeckThickness,
-          roofDepth,
-          'y',
-          'largeArchitectural',
-          { distanceBand, referenceDimension: Math.min(roofWidth, roofDepth) },
-        ),
-        color: roofColor,
-        family: 'darkCoatedMetal',
-        position: [topX, buildingTop + roofDeckThickness / 2, topZ],
-      },
-      {
-        geometry: new THREE.BoxGeometry(roofWidth, parapetHeight, parapetThickness),
-        color: buildingPalette.parapet,
-        family: 'architecturalPanel',
-        position: [
-          topX,
-          buildingTop + roofDeckThickness + parapetHeight / 2,
-          topZ - roofDepth / 2 + parapetThickness / 2,
-        ],
-      },
-      {
-        geometry: new THREE.BoxGeometry(roofWidth, parapetHeight, parapetThickness),
-        color: buildingPalette.parapet,
-        family: 'architecturalPanel',
-        position: [
-          topX,
-          buildingTop + roofDeckThickness + parapetHeight / 2,
-          topZ + roofDepth / 2 - parapetThickness / 2,
-        ],
-      },
-      {
-        geometry: new THREE.BoxGeometry(parapetThickness, parapetHeight, roofDepth - parapetThickness * 2),
-        color: buildingPalette.parapet,
-        family: 'architecturalPanel',
-        position: [
-          topX - roofWidth / 2 + parapetThickness / 2,
-          buildingTop + roofDeckThickness + parapetHeight / 2,
-          topZ,
-        ],
-      },
-      {
-        geometry: new THREE.BoxGeometry(parapetThickness, parapetHeight, roofDepth - parapetThickness * 2),
-        color: buildingPalette.parapet,
-        family: 'architecturalPanel',
-        position: [
-          topX + roofWidth / 2 - parapetThickness / 2,
-          buildingTop + roofDeckThickness + parapetHeight / 2,
-          topZ,
-        ],
-      },
-    )
-  }
-
-  if (!includeFacadeDetails) return
-
-  for (let floor = 1; floor < preset.totalFloors; floor += 1) {
-    const mass = preset.masses.find((candidate) => (
-      floor >= candidate.baseFloor && floor < candidate.baseFloor + candidate.floors
-    )) ?? preset.masses[0]
-    const y = PROPORTIONS.building.baseY + floorHeight * (floor + 0.52)
-    const massX = buildingX + side * mass.outwardOffset
-    const massZ = buildingZ + mass.longitudinalOffset
-    const corridorGrid = getWindowGrid(mass.depth, facadeFamily)
-    const corridorWallX = massX - side * mass.width / 2
-    for (const z of corridorGrid.positions) {
-      appendCorridorWindow(
-        facadeParts,
-        buildingPalette,
-        facadeFamily,
-        side,
-        corridorWallX,
-        y,
-        massZ + z,
-        corridorGrid.windowWidth,
-        facadeFamily.windowHeight,
-      )
-    }
-
-    if (facadeFamily.sideWindows) {
-      const sideGrid = getWindowGrid(mass.width, {
-        ...facadeFamily,
-        minColumns: 2,
-        maxColumns: 3,
-      })
-      for (const faceDirection of [-1, 1] as const) {
-        for (const x of sideGrid.positions) {
-          appendSideWindow(
-            facadeParts,
-            buildingPalette,
-            facadeFamily,
-            massZ + faceDirection * mass.depth / 2,
-            faceDirection,
-            massX + x,
-            y,
-            sideGrid.windowWidth,
-            facadeFamily.windowHeight * 0.92,
-          )
-        }
-      }
-    }
-  }
-
-  const groundMass = preset.masses.find((mass) => mass.baseFloor === 0) ?? preset.masses[0]
-  const groundX = buildingX + side * groundMass.outwardOffset
-  const groundZ = buildingZ + groundMass.longitudinalOffset
-  const groundWallX = groundX - side * groundMass.width / 2
-  const entranceCenter = getEntranceCenter(groundMass.depth, facadeFamily)
-  const entranceWidth = facadeFamily.entrance === 'glazed-double' ? 1.44 : 1.08
-  const thresholdY = PEDESTRIAN_CORRIDOR.sidewalkSurfaceTop
-  const entranceHeight = facadeFamily.id === 'heavy-urban' ? 1.78 : 1.9
-  const groundGrid = getWindowGrid(groundMass.depth, facadeFamily)
-  for (const z of groundGrid.positions) {
-    if (Math.abs(z - entranceCenter) < (groundGrid.windowWidth + entranceWidth) / 2 + 0.16) continue
-    appendCorridorWindow(
-      facadeParts,
-      buildingPalette,
-      facadeFamily,
-      side,
-      groundWallX,
-      thresholdY + entranceHeight * 0.54,
-      groundZ + z,
-      groundGrid.windowWidth * facadeFamily.groundWindowScale,
-      Math.min(1.28, facadeFamily.windowHeight * facadeFamily.groundWindowScale),
-    )
-  }
-
-  const corridorOffset = (depth: number) => groundWallX - side * depth
-  facadeParts.push(
-    {
-      geometry: new THREE.BoxGeometry(0.12, entranceHeight + 0.2, entranceWidth + 0.24),
-      color: buildingPalette.base,
-      family: 'architecturalPanel',
-      position: [corridorOffset(0.035), thresholdY + entranceHeight / 2, groundZ + entranceCenter],
-    },
-    {
-      geometry: new THREE.BoxGeometry(0.045, entranceHeight + 0.08, entranceWidth + 0.1),
-      color: buildingPalette.trim,
-      family: 'paintedMetal',
-      position: [corridorOffset(0.095), thresholdY + entranceHeight / 2, groundZ + entranceCenter],
-    },
-    {
-      geometry: new THREE.BoxGeometry(0.04, entranceHeight, entranceWidth),
-      color: facadeFamily.entrance === 'glazed-double' ? buildingPalette.window : buildingPalette.door,
-      family: facadeFamily.entrance === 'glazed-double' ? 'stylizedGlass' : 'architecturalPanel',
-      position: [corridorOffset(0.13), thresholdY + entranceHeight / 2, groundZ + entranceCenter],
-    },
-    {
-      geometry: new THREE.BoxGeometry(0.3, 0.08, entranceWidth + 0.18),
-      color: buildingPalette.trim,
-      family: 'architecturalPanel',
-      position: [corridorOffset(0.12), thresholdY + 0.04, groundZ + entranceCenter],
-    },
-  )
-
-  if (facadeFamily.entrance === 'glazed-double') {
-    facadeParts.push({
-      geometry: new THREE.BoxGeometry(0.035, entranceHeight, 0.055),
-      color: buildingPalette.trim,
-      family: 'paintedMetal',
-      position: [corridorOffset(0.155), thresholdY + entranceHeight / 2, groundZ + entranceCenter],
-    })
-  }
-  if (facadeFamily.entrance === 'canopy-entry') {
-    facadeParts.push({
-      geometry: new THREE.BoxGeometry(0.74, 0.12, entranceWidth + 0.54),
-      color: buildingPalette.awning,
-      family: 'paintedMetal',
-      position: [corridorOffset(0.37), thresholdY + entranceHeight + 0.13, groundZ + entranceCenter],
-      rotation: [0, 0, side * 0.045],
-    })
-  }
-
-  const roofDetail = getRoofDetailPreset(facadeFamily, paletteIndex, preset.roofProfile)
-  const roofSurfaceY = buildingTop + PROPORTIONS.building.roofThickness
-  if (roofDetail === 'service-room') {
-    facadeParts.push({
-      geometry: new THREE.BoxGeometry(1.55, 0.9, 1.7),
-      color: facadeColor,
-      family: 'paintedPlaster',
-      position: [topX + side * 0.42, roofSurfaceY + 0.45, topZ],
-    })
-  } else if (roofDetail === 'hvac') {
-    facadeParts.push(
-      {
-        geometry: new THREE.BoxGeometry(1.2, 0.48, 0.86),
-        color: buildingPalette.parapet,
-        family: 'paintedMetal',
-        position: [topX + side * 0.34, roofSurfaceY + 0.24, topZ - 0.36],
-      },
-      {
-        geometry: new THREE.BoxGeometry(0.72, 0.38, 0.68),
-        color: buildingPalette.base,
-        family: 'paintedMetal',
-        position: [topX - side * 0.5, roofSurfaceY + 0.19, topZ + 0.42],
-      },
-    )
-  } else if (roofDetail === 'tank') {
-    facadeParts.push(
-      {
-        geometry: new THREE.CylinderGeometry(0.48, 0.48, 0.72, 10),
-        color: buildingPalette.parapet,
-        family: 'paintedMetal',
-        position: [topX + side * 0.34, roofSurfaceY + 0.56, topZ],
-      },
-      {
-        geometry: new THREE.BoxGeometry(0.82, 0.2, 0.82),
-        color: buildingPalette.base,
-        family: 'paintedMetal',
-        position: [topX + side * 0.34, roofSurfaceY + 0.1, topZ],
-      },
-    )
-  } else if (roofDetail === 'antenna') {
-    facadeParts.push(
-      {
-        geometry: new THREE.CylinderGeometry(0.045, 0.065, 1.15, 7),
-        color: buildingPalette.parapet,
-        family: 'paintedMetal',
-        position: [topX, roofSurfaceY + 0.575, topZ],
-      },
-      {
-        geometry: new THREE.BoxGeometry(0.72, 0.28, 0.72),
-        color: buildingPalette.base,
-        family: 'paintedMetal',
-        position: [topX, roofSurfaceY + 0.14, topZ],
-      },
-    )
-  }
-}
-
-function appendSkylineSilhouetteParts(
-  parts: ColoredGeometryPart[],
-  preset: SkylineSilhouettePreset,
-  color: number,
-  side: -1 | 1,
-  buildingX: number,
-  buildingZ: number,
-) {
-  for (const mass of preset.masses) {
-    parts.push({
-      geometry: new THREE.BoxGeometry(mass.width, mass.height, mass.depth),
-      color,
-      family: 'paintedPlaster',
-      position: [
-        buildingX + side * mass.outwardOffset,
-        mass.baseHeight + mass.height / 2 - 0.5,
-        buildingZ + mass.longitudinalOffset,
-      ],
-    })
-  }
-  const topMass = preset.masses.reduce((highest, mass) => (
-    mass.baseHeight + mass.height > highest.baseHeight + highest.height ? mass : highest
-  ))
-  const topY = topMass.baseHeight + topMass.height - 0.5
-  const topX = buildingX + side * topMass.outwardOffset
-  const topZ = buildingZ + topMass.longitudinalOffset
-  if (preset.roofProfile === 'angled-cap') {
-    parts.push({
-      geometry: createTaperedPrismGeometry(
-        topMass.width + 0.2,
-        topMass.width * 0.68,
-        1.15,
-        topMass.depth + 0.2,
-      ),
-      color,
-      family: 'darkCoatedMetal',
-      position: [topX, topY, topZ],
-    })
-  } else {
-    parts.push({
-      geometry: new THREE.BoxGeometry(topMass.width + 0.28, 0.34, topMass.depth + 0.28),
-      color,
-      family: 'darkCoatedMetal',
-      position: [topX, topY + 0.17, topZ],
-    })
-  }
-}
-
-function mergeColoredParts(parts: ColoredGeometryPart[]) {
-  const transformed = parts.map((part) => {
-    let geometry = part.geometry
-    if (geometry.index) {
-      const indexedGeometry = geometry
-      geometry = indexedGeometry.toNonIndexed()
-      indexedGeometry.dispose()
-    }
-    const position = new THREE.Vector3(...(part.position ?? identityPosition))
-    const rotation = new THREE.Euler(...(part.rotation ?? identityRotation))
-    const scale = new THREE.Vector3(...(part.scale ?? identityScale))
-    geometry.applyMatrix4(new THREE.Matrix4().compose(
-      position,
-      new THREE.Quaternion().setFromEuler(rotation),
-      scale,
-    ))
-    const color = new THREE.Color(part.color)
-    const colors = new Float32Array(geometry.attributes.position.count * 3)
-    for (let index = 0; index < colors.length; index += 3) {
-      colors[index] = color.r
-      colors[index + 1] = color.g
-      colors[index + 2] = color.b
-    }
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-    const response = getMaterialResponseTuple(part.family)
-    const responses = new Uint8Array(geometry.attributes.position.count * response.length)
-    for (let index = 0; index < responses.length; index += response.length) {
-      responses[index] = Math.round(response[0] * 255)
-      responses[index + 1] = Math.round(response[1] * 255)
-      responses[index + 2] = Math.round(
-        (response[2] / MATERIAL_ENVIRONMENT_RESPONSE_MAX) * 255,
-      )
-      responses[index + 3] = Math.round(response[3] * 255)
-    }
-    geometry.setAttribute(
-      MATERIAL_RESPONSE_ATTRIBUTE,
-      new THREE.Uint8BufferAttribute(responses, response.length, true),
-    )
-    return geometry
-  })
-  const merged = mergeGeometries(transformed, false)
-  transformed.forEach((geometry) => geometry.dispose())
-  if (!merged) throw new Error('Unable to merge Motion Rush geometry')
-  merged.computeBoundingBox()
-  merged.computeBoundingSphere()
-  return merged
-}
-
-function vegetationToneColor(tone: FoliageMassPreset['tone']) {
-  if (tone === 'dark') return WORLD_PALETTE.vegetation.foliageDark
-  if (tone === 'light') return WORLD_PALETTE.vegetation.foliageLight
-  if (tone === 'blossom') return WORLD_PALETTE.vegetation.blossom
-  return WORLD_PALETTE.vegetation.foliageMid
-}
-
-function appendSoilPatch(
-  parts: ColoredGeometryPart[],
-  cache: VegetationGeometryCache,
-  x: number,
-  ground: number,
-  z: number,
-  width: number,
-  depth: number,
-) {
-  parts.push({
-    geometry: cache.clone('soil-patch', () => new THREE.BoxGeometry(1, 1, 1)),
-    color: WORLD_PALETTE.vegetation.trunk,
-    family: 'trackBed',
-    position: [x, ground + PROPORTIONS.vegetation.soilPatchHeight / 2, z],
-    scale: [width, PROPORTIONS.vegetation.soilPatchHeight, depth],
-  })
-}
-
-function appendTreeParts(
-  parts: ColoredGeometryPart[],
-  cache: VegetationGeometryCache,
-  familyId: TreeFamilyId,
-  sizeId: TreeSizeId,
-  side: -1 | 1,
-  ground: number,
-  z: number,
-  farProxy = false,
-) {
-  const family = TREE_FAMILIES[familyId]
-  const size = TREE_SIZES[sizeId]
-  const x = side * READABILITY_PLACEMENT.vegetationTreeLateralOffset
-  const canopyCenterY = ground + size.trunkHeight + size.canopyRadius * 0.56
-  appendSoilPatch(parts, cache, x, ground, z, 1.45, 1.62)
-  parts.push({
-    geometry: cache.clone('tapered-trunk', () => new THREE.CylinderGeometry(0.66, 1, 1, 7)),
-    color: WORLD_PALETTE.vegetation.trunk,
-    family: 'treeTrunk',
-    position: [x, ground + size.trunkHeight / 2, z],
-    scale: [size.trunkRadiusBottom, size.trunkHeight, size.trunkRadiusBottom],
-  })
-
-  if (!farProxy && sizeId !== 'short') {
-    parts.push({
-      geometry: cache.clone('restrained-branch', () => new THREE.CylinderGeometry(0.62, 1, 1, 6)),
-      color: WORLD_PALETTE.vegetation.trunk,
-      family: 'treeTrunk',
-      position: [x + side * 0.22, ground + size.trunkHeight * 0.79, z + 0.02],
-      rotation: [0.08, 0, -side * 0.64],
-      scale: [size.trunkRadiusTop * 0.56, 0.82, size.trunkRadiusTop * 0.56],
-    })
-  }
-
-  const masses = farProxy ? family.masses.slice(0, 2) : family.masses
-  for (const mass of masses) {
-    parts.push({
-      geometry: cache.clone(
-        farProxy ? 'far-foliage-mass' : 'layered-foliage-mass',
-        () => new THREE.IcosahedronGeometry(1, farProxy ? 0 : 1),
-      ),
-      color: vegetationToneColor(farProxy && mass.tone === 'blossom' ? 'mid' : mass.tone),
-      family: 'foliage',
-      position: [
-        x + side * mass.offset[0] * size.canopyRadius,
-        canopyCenterY + mass.offset[1] * size.canopyRadius,
-        z + mass.offset[2] * size.canopyRadius,
-      ],
-      rotation: [0, (mass.offset[0] + mass.offset[2]) * 0.32, 0],
-      scale: [
-        mass.scale[0] * size.canopyRadius,
-        mass.scale[1] * size.canopyRadius,
-        mass.scale[2] * size.canopyRadius,
-      ],
-    })
-  }
-}
-
-function appendShrubParts(
-  parts: ColoredGeometryPart[],
-  cache: VegetationGeometryCache,
-  familyId: ShrubFamilyId,
-  x: number,
-  ground: number,
-  z: number,
-  scale = 1,
-  flowering = false,
-) {
-  const radius = PROPORTIONS.vegetation.shrubRadius * scale
-  for (const [massIndex, mass] of SHRUB_FAMILIES[familyId].entries()) {
-    parts.push({
-      geometry: cache.clone('shrub-mass', () => new THREE.DodecahedronGeometry(1, 0)),
-      color: flowering && massIndex === 2
-        ? WORLD_PALETTE.vegetation.blossom
-        : vegetationToneColor(mass.tone),
-      family: 'foliage',
-      position: [
-        x + mass.offset[0] * radius,
-        ground + radius * 0.45 + mass.offset[1] * radius,
-        z + mass.offset[2] * radius,
-      ],
-      scale: [mass.scale[0] * radius, mass.scale[1] * radius, mass.scale[2] * radius],
-    })
-  }
-}
-
-function appendFlowerCluster(
-  parts: ColoredGeometryPart[],
-  cache: VegetationGeometryCache,
-  x: number,
-  ground: number,
-  z: number,
-  side: -1 | 1,
-) {
-  const flowerOffsets = [
-    [-0.46, 0, -0.25], [-0.12, 0.05, 0.18], [0.25, 0, -0.14], [0.48, 0.04, 0.22],
-  ] as const
-  for (const [index, offset] of flowerOffsets.entries()) {
-    parts.push({
-      geometry: cache.clone('flower-blossom', () => new THREE.OctahedronGeometry(1, 0)),
-      color: index % 3 === 0
-        ? WORLD_PALETTE.vegetation.foliageLight
-        : WORLD_PALETTE.vegetation.blossom,
-      family: 'foliage',
-      position: [x + side * offset[0], ground + 0.25 + offset[1], z + offset[2]],
-      scale: [
-        PROPORTIONS.vegetation.flowerRadius * 1.4,
-        PROPORTIONS.vegetation.flowerRadius,
-        PROPORTIONS.vegetation.flowerRadius * 1.25,
-      ],
-    })
-  }
-  for (const leafOffset of [-0.28, 0.24]) {
-    parts.push({
-      geometry: cache.clone('ground-leaf', () => new THREE.TetrahedronGeometry(1, 0)),
-      color: WORLD_PALETTE.vegetation.shrub,
-      family: 'foliage',
-      position: [x + leafOffset, ground + 0.13, z + leafOffset * 0.4],
-      rotation: [0, leafOffset * 1.7, 0],
-      scale: [0.38, 0.16, 0.3],
-    })
-  }
-}
-
-function createTaperedPrismGeometry(
-  bottomWidth: number,
-  topWidth: number,
-  height: number,
-  length: number,
-) {
-  const profile = new THREE.Shape()
-  profile.moveTo(-bottomWidth / 2, 0)
-  profile.lineTo(bottomWidth / 2, 0)
-  profile.lineTo(topWidth / 2, height)
-  profile.lineTo(-topWidth / 2, height)
-  profile.closePath()
-  const geometry = new THREE.ExtrudeGeometry(profile, {
-    depth: length,
-    steps: 1,
-    bevelEnabled: false,
-  })
-  geometry.translate(0, 0, -length / 2)
-  geometry.computeVertexNormals()
-  geometry.computeBoundingBox()
-  geometry.computeBoundingSphere()
-  return geometry
-}
-
-const ENVIRONMENT_WIDTH = 32
-const ENVIRONMENT_HEIGHT = 16
-
-function smootherStep(value: number) {
-  const clamped = THREE.MathUtils.clamp(value, 0, 1)
-  return clamped * clamped * clamped * (clamped * (clamped * 6 - 15) + 10)
-}
-
-function createSkyGradientTexture() {
-  const data = new Uint8Array(ATMOSPHERE.textureWidth * ATMOSPHERE.textureHeight * 4)
-  const top = new THREE.Color(WORLD_PALETTE.sky.top)
-  const middle = new THREE.Color(WORLD_PALETTE.sky.middle)
-  const horizon = new THREE.Color(WORLD_PALETTE.sky.horizon)
-  const rowColor = new THREE.Color()
-
-  for (let y = 0; y < ATMOSPHERE.textureHeight; y += 1) {
-    const latitude = y / (ATMOSPHERE.textureHeight - 1)
-    if (latitude <= 0.5) {
-      rowColor.copy(horizon)
-    } else if (latitude < 0.58) {
-      rowColor.lerpColors(horizon, middle, smootherStep((latitude - 0.5) / 0.08))
-    } else {
-      rowColor.lerpColors(middle, top, smootherStep((latitude - 0.58) / 0.12))
-    }
-    for (let x = 0; x < ATMOSPHERE.textureWidth; x += 1) {
-      const offset = (y * ATMOSPHERE.textureWidth + x) * 4
-      data[offset] = Math.round(rowColor.r * 255)
-      data[offset + 1] = Math.round(rowColor.g * 255)
-      data[offset + 2] = Math.round(rowColor.b * 255)
-      data[offset + 3] = 255
-    }
-  }
-
-  const texture = new THREE.DataTexture(
-    data,
-    ATMOSPHERE.textureWidth,
-    ATMOSPHERE.textureHeight,
-    THREE.RGBAFormat,
-    THREE.UnsignedByteType,
-  )
-  texture.name = 'stage-24-three-zone-sky-gradient'
-  texture.colorSpace = THREE.LinearSRGBColorSpace
-  texture.mapping = THREE.EquirectangularReflectionMapping
-  texture.minFilter = THREE.LinearFilter
-  texture.magFilter = THREE.LinearFilter
-  texture.generateMipmaps = false
-  texture.needsUpdate = true
-  return texture
-}
-
-function createStylizedEnvironmentTexture() {
-  const data = new Uint8Array(ENVIRONMENT_WIDTH * ENVIRONMENT_HEIGHT * 4)
-  const upperSky = new THREE.Color(0x79bad4)
-  const horizon = new THREE.Color(0xc7d9d1)
-  const ground = new THREE.Color(0x596052)
-  const warmHighlight = new THREE.Color(0xf8edcf)
-  const rowColor = new THREE.Color()
-  const pixelColor = new THREE.Color()
-  for (let y = 0; y < ENVIRONMENT_HEIGHT; y += 1) {
-    const vertical = y / (ENVIRONMENT_HEIGHT - 1)
-    if (vertical < 0.56) rowColor.lerpColors(upperSky, horizon, vertical / 0.56)
-    else rowColor.lerpColors(horizon, ground, (vertical - 0.56) / 0.44)
-    for (let x = 0; x < ENVIRONMENT_WIDTH; x += 1) {
-      const horizontal = x / (ENVIRONMENT_WIDTH - 1)
-      const highlightDistance = Math.min(
-        Math.abs(horizontal - 0.92),
-        1 - Math.abs(horizontal - 0.92),
-      )
-      const highlightLobe = Math.exp(-(highlightDistance * highlightDistance) / 0.018) *
-        Math.max(0, 1 - Math.abs(vertical - 0.34) / 0.42) * 0.42
-      pixelColor.copy(rowColor).lerp(warmHighlight, highlightLobe)
-      const offset = (y * ENVIRONMENT_WIDTH + x) * 4
-      data[offset] = Math.round(pixelColor.r * 255)
-      data[offset + 1] = Math.round(pixelColor.g * 255)
-      data[offset + 2] = Math.round(pixelColor.b * 255)
-      data[offset + 3] = 255
-    }
-  }
-  const texture = new THREE.DataTexture(
-    data,
-    ENVIRONMENT_WIDTH,
-    ENVIRONMENT_HEIGHT,
-    THREE.RGBAFormat,
-    THREE.UnsignedByteType,
-  )
-  texture.name = 'stage-11-stylized-environment'
-  // THREE.Color stores these authored swatches in the renderer's linear working
-  // space, so the generated environment data remains explicitly linear.
-  texture.colorSpace = THREE.LinearSRGBColorSpace
-  texture.mapping = THREE.EquirectangularReflectionMapping
-  texture.minFilter = THREE.LinearFilter
-  texture.magFilter = THREE.LinearFilter
-  texture.generateMipmaps = false
-  texture.needsUpdate = true
-  return texture
-}
-
-function createWorldSurfaceMaterial() {
+function createWorldSurfaceMaterial(grain: THREE.Texture) {
   const worldMaterial = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 1,
@@ -1478,14 +567,15 @@ function createWorldSurfaceMaterial() {
   })
   worldMaterial.name = 'stage-11-world-surface-families'
   worldMaterial.onBeforeCompile = (shader) => {
+    shader.uniforms.surfaceGrain = { value: grain }
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        `#include <common>\nattribute vec4 ${MATERIAL_RESPONSE_ATTRIBUTE};\nvarying vec4 vMaterialResponse;`,
+        `#include <common>\nattribute vec4 ${MATERIAL_RESPONSE_ATTRIBUTE};\nvarying vec4 vMaterialResponse;\nvarying vec3 vSurfacePoint;\nvarying vec3 vSurfaceNormal;`,
       )
       .replace(
         '#include <begin_vertex>',
-        `#include <begin_vertex>\nvMaterialResponse = ${MATERIAL_RESPONSE_ATTRIBUTE};\nvMaterialResponse.z *= ${MATERIAL_ENVIRONMENT_RESPONSE_MAX.toFixed(1)};`,
+        `#include <begin_vertex>\nvSurfacePoint = position;\nvSurfaceNormal = normal;\nvMaterialResponse = ${MATERIAL_RESPONSE_ATTRIBUTE};\nvMaterialResponse.z *= ${MATERIAL_ENVIRONMENT_RESPONSE_MAX.toFixed(1)};`,
       )
 
     const familyLights = THREE.ShaderChunk.lights_fragment_maps
@@ -1501,11 +591,20 @@ function createWorldSurfaceMaterial() {
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec4 vMaterialResponse;',
+        '#include <common>\nvarying vec4 vMaterialResponse;\nvarying vec3 vSurfacePoint;\nvarying vec3 vSurfaceNormal;\nuniform sampler2D surfaceGrain;',
       )
       .replace(
         '#include <color_fragment>',
-        '#include <color_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vMaterialResponse.w;',
+        `#include <color_fragment>
+        vec3 axis = abs(normalize(vSurfaceNormal));
+        vec2 surfaceUv = axis.y > max(axis.x, axis.z) ? vSurfacePoint.xz
+          : axis.x > axis.z ? vSurfacePoint.zy : vSurfacePoint.xy;
+        vec3 grain = texture2D(surfaceGrain, surfaceUv * 1.6).rgb;
+        float textureStrength = 1.0 - smoothstep(13.0, 57.0, vViewPosition.z);
+        float grainValue = mix(mix(grain.r, grain.b, smoothstep(0.82, 0.96, vMaterialResponse.x)),
+          grain.g, vMaterialResponse.y);
+        diffuseColor.rgb *= 1.0 + (grainValue - 0.55) * 0.34 * textureStrength;
+        totalEmissiveRadiance += diffuseColor.rgb * vMaterialResponse.w;`,
       )
       .replace(
         'float roughnessFactor = roughness;',
@@ -1517,7 +616,7 @@ function createWorldSurfaceMaterial() {
       )
       .replace('#include <lights_fragment_maps>', familyLights)
   }
-  worldMaterial.customProgramCacheKey = () => 'motion-rush-stage-11-surface-response-v1'
+  worldMaterial.customProgramCacheKey = () => 'motion-rush-transit-surface-v1'
   return worldMaterial
 }
 
@@ -1531,130 +630,6 @@ function flatMaterial(color: number, opacity = 1) {
   })
 }
 
-function createBoltShape(scale = 1) {
-  const shape = new THREE.Shape()
-  shape.moveTo(-0.12 * scale, 0.52 * scale)
-  shape.lineTo(0.25 * scale, 0.52 * scale)
-  shape.lineTo(0.04 * scale, 0.1 * scale)
-  shape.lineTo(0.34 * scale, 0.1 * scale)
-  shape.lineTo(-0.26 * scale, -0.58 * scale)
-  shape.lineTo(-0.08 * scale, -0.12 * scale)
-  shape.lineTo(-0.35 * scale, -0.12 * scale)
-  shape.closePath()
-  return shape
-}
-
-type WarningPatternPoint = { x: number; y: number }
-
-function clipWarningPolygon(
-  polygon: WarningPatternPoint[],
-  signedDistance: (point: WarningPatternPoint) => number,
-) {
-  const result: WarningPatternPoint[] = []
-  for (let index = 0; index < polygon.length; index += 1) {
-    const start = polygon[index]
-    const end = polygon[(index + 1) % polygon.length]
-    const startDistance = signedDistance(start)
-    const endDistance = signedDistance(end)
-    const startInside = startDistance >= 0
-    const endInside = endDistance >= 0
-    if (startInside) result.push(start)
-    if (startInside === endInside) continue
-    const amount = startDistance / (startDistance - endDistance)
-    result.push({
-      x: start.x + (end.x - start.x) * amount,
-      y: start.y + (end.y - start.y) * amount,
-    })
-  }
-  return result
-}
-
-/** Creates broad clipped bands, so warning graphics never overhang the panel. */
-function createWarningStripeShapes(width: number, height: number, count: number) {
-  const slope = 0.48
-  const span = width + slope * height
-  const bandWidth = span / (count * 2 - 0.35)
-  const firstCenter = -span / 2 + bandWidth / 2
-  const shapes: THREE.Shape[] = []
-  for (let index = 0; index < count; index += 1) {
-    const center = firstCenter + index * bandWidth * 2
-    const lower = center - bandWidth / 2
-    const upper = center + bandWidth / 2
-    let polygon: WarningPatternPoint[] = [
-      { x: -width / 2, y: -height / 2 },
-      { x: width / 2, y: -height / 2 },
-      { x: width / 2, y: height / 2 },
-      { x: -width / 2, y: height / 2 },
-    ]
-    polygon = clipWarningPolygon(polygon, (point) => point.x + slope * point.y - lower)
-    polygon = clipWarningPolygon(polygon, (point) => upper - point.x - slope * point.y)
-    if (polygon.length < 3) continue
-    const shape = new THREE.Shape()
-    shape.moveTo(polygon[0].x, polygon[0].y)
-    polygon.slice(1).forEach((point) => shape.lineTo(point.x, point.y))
-    shape.closePath()
-    shapes.push(shape)
-  }
-  return shapes
-}
-
-/** Thin closed wedge used twice, leaving the underside open and readable. */
-function createRampSidePanelGeometry(descending: boolean) {
-  const shell = RAMP_VISUAL_SHELL
-  const halfLength = shell.length / 2
-  const minimumTop = shell.sidePanelGroundClearance + 0.075
-  const entryTop = Math.max(
-    minimumTop,
-    getRampVisualSurfaceHeight(halfLength, descending) - shell.sidePanelDeckOverlap,
-  )
-  const exitTop = Math.max(
-    minimumTop,
-    getRampVisualSurfaceHeight(-halfLength, descending) - shell.sidePanelDeckOverlap,
-  )
-  const halfThickness = shell.sidePanelThickness / 2
-  const positions = new Float32Array([
-    -halfThickness, shell.sidePanelGroundClearance, halfLength,
-    -halfThickness, shell.sidePanelGroundClearance, -halfLength,
-    -halfThickness, exitTop, -halfLength,
-    -halfThickness, entryTop, halfLength,
-    halfThickness, shell.sidePanelGroundClearance, halfLength,
-    halfThickness, shell.sidePanelGroundClearance, -halfLength,
-    halfThickness, exitTop, -halfLength,
-    halfThickness, entryTop, halfLength,
-  ])
-  const indices = [
-    0, 1, 2, 0, 2, 3,
-    4, 6, 5, 4, 7, 6,
-    0, 4, 5, 0, 5, 1,
-    1, 5, 6, 1, 6, 2,
-    2, 6, 7, 2, 7, 3,
-    3, 7, 4, 3, 4, 0,
-  ]
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-  geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(8 * 2), 2))
-  geometry.setIndex(indices)
-  geometry.computeVertexNormals()
-  return geometry
-}
-
-/** One broad V marking; three copies remain legible without a decal material. */
-function createRampChevronGeometry() {
-  const { chevronWidth: width, chevronDepth: depth, chevronBand: band } =
-    RAMP_VISUAL_SHELL
-  const shape = new THREE.Shape()
-  shape.moveTo(-width / 2, -depth / 2)
-  shape.lineTo(0, depth / 2)
-  shape.lineTo(width / 2, -depth / 2)
-  shape.lineTo(width / 2 - band, -depth / 2)
-  shape.lineTo(0, depth / 2 - band * 1.45)
-  shape.lineTo(-width / 2 + band, -depth / 2)
-  shape.closePath()
-  const geometry = new THREE.ShapeGeometry(shape)
-  geometry.rotateX(-Math.PI / 2)
-  return geometry
-}
-
 export class RunnerEngine {
   private readonly container: HTMLElement
   private readonly options: RunnerEngineOptions
@@ -1662,22 +637,15 @@ export class RunnerEngine {
   private readonly scene = new THREE.Scene()
   private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, CAMERA_FAR)
   private readonly clock = new THREE.Clock()
-  private readonly cityMaterial = createWorldSurfaceMaterial()
-  private readonly skyGradientTexture = createSkyGradientTexture()
-  private readonly environmentTexture = createStylizedEnvironmentTexture()
-  private readonly geometryQuality = new GeometryQualityFactory()
-  private readonly trackGeometryCache = new TrackGeometryCache()
-  private readonly trainComponentGeometryCache = new TrainComponentGeometryCache()
-  private readonly vegetationGeometryCache = new VegetationGeometryCache()
-  private readonly surfaceMaterialCache = new Map<string, THREE.MeshStandardMaterial>()
+  private readonly cityMaterial: THREE.MeshStandardMaterial
   private readonly trainGeometryCache = new Map<string, THREE.BufferGeometry>()
   private readonly hazardGeometryCache = new Map<string, THREE.BufferGeometry>()
-  private jumpBarrierTemplate?: THREE.Group
   private readonly rampGeometryCache = new Map<'ascending' | 'descending', THREE.BufferGeometry>()
   private readonly trackZs = new Float64Array(TRACK_SEGMENTS)
   private readonly overheadZs = new Float64Array(OVERHEAD_GANTRY_COUNT)
   private readonly trackDetailTileCenters = getTrackDetailTileCenters()
   private trackInstances?: THREE.InstancedMesh
+  private detailedTrackInstances?: THREE.InstancedMesh
   private trackConnectionInstances?: THREE.InstancedMesh
   private trackFastenerInstances?: THREE.InstancedMesh
   private trackBallastInstances?: THREE.InstancedMesh
@@ -1813,9 +781,10 @@ export class RunnerEngine {
     helper: THREE.Box3Helper
   }[] = []
 
-  constructor(container: HTMLElement, options: RunnerEngineOptions) {
+  constructor(container: HTMLElement, options: RunnerEngineOptions, private readonly models: TransitModels) {
     this.container = container
     this.options = options
+    this.cityMaterial = createWorldSurfaceMaterial(this.models.surfaceGrain)
     const mobileViewport = window.matchMedia('(pointer: coarse)').matches || Math.min(window.innerWidth, window.innerHeight) <= 768
     const highDensityMobile = mobileViewport && window.devicePixelRatio > 1.4
     this.renderer = new THREE.WebGLRenderer({
@@ -1993,22 +962,20 @@ export class RunnerEngine {
     const geometries = new Set<THREE.BufferGeometry>()
     const materials = new Set<THREE.Material>()
     this.scene.traverse((object) => {
+      if (object instanceof THREE.InstancedMesh) object.dispose()
       if (object instanceof THREE.Mesh || object instanceof THREE.LineSegments) {
         geometries.add(object.geometry)
         if (Array.isArray(object.material)) object.material.forEach((item) => materials.add(item))
         else materials.add(object.material)
       }
     })
+    for (const cache of [this.trainGeometryCache, this.hazardGeometryCache, this.rampGeometryCache]) {
+      for (const geometry of cache.values()) geometries.add(geometry)
+      cache.clear()
+    }
     geometries.forEach((geometry) => geometry.dispose())
     materials.forEach((item) => item.dispose())
-    this.environmentTexture.dispose()
-    this.skyGradientTexture.dispose()
-    this.trackGeometryCache.dispose()
-    this.trainComponentGeometryCache.dispose()
-    this.vegetationGeometryCache.dispose()
-    this.geometryQuality.dispose()
     this.geometryDiagnosticMaterial?.dispose()
-    this.surfaceMaterialCache.clear()
     this.rampGeometryCache.clear()
     this.renderer.dispose()
     this.renderer.domElement.remove()
@@ -2016,8 +983,8 @@ export class RunnerEngine {
 
   private createScene() {
     this.renderer.setClearColor(WORLD_PALETTE.sky.horizon, 1)
-    this.scene.background = this.skyGradientTexture
-    this.scene.environment = this.environmentTexture
+    this.scene.background = this.models.sky
+    this.scene.environment = this.models.reflection
     this.scene.fog = new THREE.Fog(
       WORLD_PALETTE.sky.horizon,
       ATMOSPHERE.fogNear,
@@ -2068,7 +1035,6 @@ export class RunnerEngine {
       this.hazards.push(hazard)
       this.scene.add(hazard.group)
     }
-    this.loadJumpBarrierAsset()
 
     for (let i = 0; i < 46; i += 1) {
       const coin = this.createCoin()
@@ -2158,7 +1124,7 @@ export class RunnerEngine {
   }
 
   private createSkyline() {
-    const cloudGeometry = new THREE.SphereGeometry(1, 10, 7)
+    const cloudGeometry = this.models.compose([{ asset: 'cloud' }])
     cloudGeometry.name = 'stage-24-shared-cloud-lobe'
     const cloudMaterials: Record<CloudTone, THREE.MeshBasicMaterial> = {
       highlight: new THREE.MeshBasicMaterial({
@@ -2237,48 +1203,23 @@ export class RunnerEngine {
     }
     this.scene.add(atmosphereClouds)
 
-    const skylineParts: ColoredGeometryPart[] = []
-    const skylineColors = WORLD_PALETTE.sky.skyline
+    const skylineParts: TransitPlacement[] = [{ asset: 'tunnel', position: [0, 0, -205] }]
+    const silhouettes = ['broad-block', 'stepped-block', 'compact-tower']
     for (let i = 0; i < CITY_DEPTH.skylineCount; i += 1) {
-      const side: -1 | 1 = i % 2 ? 1 : -1
-      const lateralRatio = ((i * 11) % 19) / 18
+      const side = i % 2 ? 1 : -1
+      const mix = ((i * 11) % 19) / 18
       const setback = THREE.MathUtils.lerp(
         this.cityDepthLayout.setbacks.skylineMin,
         this.cityDepthLayout.setbacks.skylineMax,
-        lateralRatio,
+        mix,
       )
-      const skylineRow = i % CITY_DEPTH.skylineRows
-      appendSkylineSilhouetteParts(
-        skylineParts,
-        getSkylineSilhouette(i, this.cityDepthLayout.seed),
-        skylineColors[i % skylineColors.length],
-        side,
-        side * setback,
-        -118 - skylineRow * 21 - (i % 3) * 4,
-      )
+      skylineParts.push({
+        asset: `building-far-${silhouettes[i % silhouettes.length]}`,
+        position: [side * setback, 0, -118 - (i % CITY_DEPTH.skylineRows) * 21 - (i % 3) * 4],
+        scale: [1.35, 0.66 + mix * 0.48, 1.4],
+      })
     }
-
-    skylineParts.push(
-      {
-        geometry: new THREE.TorusGeometry(6.4, 0.38, 8, 24, Math.PI),
-        color: WORLD_PALETTE.sky.tunnel,
-        family: 'rawConcrete',
-        position: [0, 0.6, -205],
-      },
-      {
-        geometry: new THREE.BoxGeometry(0.78, 6.7, 1.0),
-        color: WORLD_PALETTE.sky.tunnel,
-        family: 'rawConcrete',
-        position: [-6.4, 3.4, -205],
-      },
-      {
-        geometry: new THREE.BoxGeometry(0.78, 6.7, 1.0),
-        color: WORLD_PALETTE.sky.tunnel,
-        family: 'rawConcrete',
-        position: [6.4, 3.4, -205],
-      },
-    )
-    const skyline = new THREE.Mesh(mergeColoredParts(skylineParts), this.cityMaterial)
+    const skyline = new THREE.Mesh(this.models.compose(skylineParts), this.cityMaterial)
     skyline.castShadow = false
     skyline.receiveShadow = false
     this.scene.add(skyline)
@@ -2327,24 +1268,11 @@ export class RunnerEngine {
     }
 
     const familyIds = Object.keys(BUILDING_FAMILIES) as BuildingFamilyId[]
-    for (const [familyIndex, familyId] of familyIds.entries()) {
+    for (const familyId of familyIds) {
       const instances = midInstancesByFamily.get(familyId) ?? []
       if (instances.length === 0) continue
-      const parts: ColoredGeometryPart[] = []
-      appendBuildingModelParts(
-        parts,
-        this.geometryQuality,
-        'mid',
-        getBuildingFamilyPreset(familyId),
-        familyIndex,
-        -1,
-        0,
-        0,
-        false,
-        true,
-      )
       const mesh = new THREE.InstancedMesh(
-        mergeColoredParts(parts),
+        this.models.compose([{ asset: `building-mid-${familyId}` }]),
         this.cityMaterial,
         instances.length,
       )
@@ -2366,30 +1294,11 @@ export class RunnerEngine {
       this.scene.add(mesh)
     }
 
-    const farPalette = {
-      facade: WORLD_PALETTE.sky.skyline[1],
-      base: WORLD_PALETTE.sky.skyline[0],
-      roof: WORLD_PALETTE.sky.skyline[2],
-    }
-    for (const [familyIndex, familyId] of familyIds.entries()) {
+    for (const familyId of familyIds) {
       const instances = farInstancesByFamily.get(familyId) ?? []
       if (instances.length === 0) continue
-      const parts: ColoredGeometryPart[] = []
-      appendBuildingModelParts(
-        parts,
-        this.geometryQuality,
-        'far',
-        getBuildingFamilyPreset(familyId),
-        familyIndex,
-        -1,
-        0,
-        0,
-        false,
-        false,
-        farPalette,
-      )
       const mesh = new THREE.InstancedMesh(
-        mergeColoredParts(parts),
+        this.models.compose([{ asset: `building-far-${familyId}` }]),
         this.cityMaterial,
         instances.length,
       )
@@ -2593,726 +1502,25 @@ export class RunnerEngine {
     const cacheKey = `stage15:${normalizedTheme}:${role}:${roofRoute ? 'roof' : 'obstacle'}`
     let geometry = this.trainGeometryCache.get(cacheKey)
     if (!geometry) {
-      geometry = this.createTrainModuleGeometry(normalizedTheme, role, roofRoute)
+      geometry = this.models.compose([{
+        asset: `train-${normalizedTheme}-${role}-route`,
+        scale: [1, roofRoute ? 1 : OBSTACLE_TRAIN_ROOF_HEIGHT / TRAIN_ROOF_HEIGHT, 1],
+      }])
       this.trainGeometryCache.set(cacheKey, geometry)
     }
     return geometry
   }
 
   private getTrainConnectorGeometry(roofRoute: boolean) {
-    const cacheKey = `stage15:connector:${roofRoute ? 'roof' : 'obstacle'}`
-    let geometry = this.trainGeometryCache.get(cacheKey)
-    if (geometry) return geometry
-    const roofHeight = roofRoute ? TRAIN_ROOF_HEIGHT : OBSTACLE_TRAIN_ROOF_HEIGHT
-    const gangwayHeight = roofHeight - TRAIN_LENGTH_SYSTEM.gangwayBottomY - 0.16
-    geometry = mergeColoredParts([
-      {
-        geometry: this.geometryQuality.prism(
-          TRAIN_LENGTH_SYSTEM.gangwayWidth,
-          gangwayHeight,
-          TRAIN_LENGTH_SYSTEM.connectorDepth,
-          'z',
-          'vehicleBody',
-        ),
-        color: WORLD_PALETTE.neutral.darkest,
-        family: 'rubber',
-        position: [
-          0,
-          TRAIN_LENGTH_SYSTEM.gangwayBottomY + gangwayHeight / 2,
-          0,
-        ],
-      },
-      {
-        geometry: this.geometryQuality.prism(
-          TRAIN_LENGTH_SYSTEM.roofBridgeWidth,
-          TRAIN_LENGTH_SYSTEM.roofBridgeThickness,
-          TRAIN_LENGTH_SYSTEM.connectorDepth + 0.1,
-          'z',
-          'thinMechanical',
-        ),
-        color: WORLD_PALETTE.neutral.dark,
-        family: 'darkCoatedMetal',
-        position: [0, roofHeight - TRAIN_LENGTH_SYSTEM.roofBridgeThickness / 2, 0],
-      },
-    ])
-    geometry.name = `stage-15-inter-car-connector-${roofRoute ? 'roof' : 'obstacle'}`
-    this.trainGeometryCache.set(cacheKey, geometry)
+    const asset = roofRoute ? 'coupler-route' : 'coupler-traffic'
+    let geometry = this.trainGeometryCache.get(asset)
+    if (!geometry) {
+      geometry = this.models.compose([{ asset }])
+      this.trainGeometryCache.set(asset, geometry)
+    }
     return geometry
   }
 
-  private cloneTrainComponent(key: string, factory: () => THREE.BufferGeometry) {
-    return this.trainComponentGeometryCache.clone(key, factory)
-  }
-
-  private appendTrainRunningGear(
-    parts: ColoredGeometryPart[],
-    length: number,
-    theme: TrainPalette,
-  ) {
-    const runningGear = TRAIN_FRONT_SYSTEM.runningGear
-    const chassisCenterY = runningGear.railHeadTop +
-      TRAIN_FRONT_SYSTEM.lowerBody.chassisHeight / 2 + 0.035
-    parts.push({
-      geometry: this.geometryQuality.prism(
-        TRAIN_FRONT_SYSTEM.lowerBody.chassisWidth,
-        TRAIN_FRONT_SYSTEM.lowerBody.chassisHeight,
-        length - 0.46,
-        'z',
-        'thinMechanical',
-      ),
-      color: theme.undercarriage,
-      family: 'darkCoatedMetal',
-      position: [0, chassisCenterY, 0],
-    })
-
-    for (const z of getTrainBogieCenters(length)) {
-      parts.push({
-        geometry: this.geometryQuality.prism(
-          runningGear.bogieWidth,
-          runningGear.bogieHeight,
-          runningGear.bogieLength,
-          'z',
-          'thinMechanical',
-        ),
-        color: theme.undercarriage,
-        family: 'darkCoatedMetal',
-        position: [0, runningGear.railHeadTop + 0.2, z],
-      })
-    }
-
-    for (const wheel of getTrainWheelPlacements(length)) {
-      parts.push(
-        {
-          geometry: this.cloneTrainComponent(
-            'stage-14r-wheel-tire-0.25x0.16x10',
-            () => new THREE.CylinderGeometry(
-              runningGear.wheelRadius,
-              runningGear.wheelRadius,
-              runningGear.wheelWidth,
-              10,
-            ),
-          ),
-          color: theme.undercarriage,
-          family: 'rubber',
-          position: [wheel.x, wheel.y, wheel.z],
-          rotation: [0, 0, Math.PI / 2],
-        },
-        {
-          geometry: this.cloneTrainComponent(
-            'stage-14r-wheel-hub-0.095x0.17x8',
-            () => new THREE.CylinderGeometry(0.095, 0.095, 0.17, 8),
-          ),
-          color: WORLD_PALETTE.neutral.mid,
-          family: 'darkCoatedMetal',
-          position: [wheel.x, wheel.y, wheel.z],
-          rotation: [0, 0, Math.PI / 2],
-        },
-      )
-    }
-  }
-
-  private appendTrainLowerFront(
-    parts: ColoredGeometryPart[],
-    length: number,
-    theme: TrainPalette,
-    accentColor: number,
-  ) {
-    const lower = TRAIN_FRONT_SYSTEM.lowerBody
-    const skirtBottom = TRAIN_FRONT_SYSTEM.runningGear.railHeadTop + 0.035
-    const skirtCenterY = skirtBottom + lower.skirtHeight / 2
-    parts.push(
-      {
-        geometry: this.geometryQuality.prism(
-          TRAIN_FORM.maxBodyWidth * lower.skirtWidthScale,
-          lower.skirtHeight,
-          0.22,
-          'z',
-          'vehicleBody',
-        ),
-        color: theme.undercarriage,
-        family: 'darkCoatedMetal',
-        position: [0, skirtCenterY, length / 2 + 0.2],
-      },
-      {
-        geometry: this.geometryQuality.prism(
-          TRAIN_FORM.maxBodyWidth * lower.crashBandWidthScale,
-          0.12,
-          0.08,
-          'z',
-          'thinMechanical',
-        ),
-        color: accentColor,
-        family: 'paintedMetal',
-        position: [0, skirtBottom + lower.skirtHeight * 0.72, length / 2 + 0.3],
-      },
-      {
-        geometry: this.geometryQuality.prism(
-          0.72,
-          0.2,
-          0.11,
-          'z',
-          'thinMechanical',
-        ),
-        color: theme.undercarriage,
-        family: 'darkCoatedMetal',
-        position: [0, skirtBottom + 0.1, length / 2 + 0.295],
-      },
-      {
-        geometry: this.geometryQuality.prism(
-          0.18,
-          0.15,
-          0.16,
-          'z',
-          'thinMechanical',
-        ),
-        color: theme.undercarriage,
-        family: 'darkCoatedMetal',
-        position: [0, skirtBottom + 0.02, length / 2 + 0.265],
-      },
-      {
-        geometry: this.geometryQuality.prism(
-          lower.couplerWidth,
-          lower.couplerHeight,
-          0.1,
-          'z',
-          'thinMechanical',
-        ),
-        color: WORLD_PALETTE.neutral.darkest,
-        family: 'rubber',
-        position: [0, skirtBottom + 0.02, length / 2 + 0.31],
-      },
-    )
-  }
-
-  private appendTrainHeadlights(
-    parts: ColoredGeometryPart[],
-    family: TrainFrontFamily,
-    length: number,
-    form: ReturnType<typeof getTrainFormDimensions>,
-    theme: TrainPalette,
-  ) {
-    const lightY = form.lowerBandTopY + form.totalVisualHeight * 0.02
-    const lightX = TRAIN_FORM.maxBodyWidth * (
-      family === 'rounded-commuter' ? 0.33 : 0.36
-    )
-    for (const x of [-lightX, lightX]) {
-      if (family === 'rounded-commuter') {
-        parts.push(
-          {
-            geometry: this.geometryQuality.prism(
-              0.46,
-              0.32,
-              0.1,
-              'z',
-              'thinMechanical',
-            ),
-            color: theme.undercarriage,
-            family: 'rubber',
-            position: [x, lightY, length / 2 + 0.29],
-          },
-          {
-            geometry: this.cloneTrainComponent(
-              'stage-14r-commuter-headlight-lens-0.135x0.035x10',
-              () => new THREE.CylinderGeometry(0.135, 0.135, 0.035, 10),
-            ),
-            color: theme.headlight,
-            family: 'emissiveAccent',
-            position: [x, lightY, length / 2 + 0.335],
-            rotation: [Math.PI / 2, 0, 0],
-          },
-        )
-      } else {
-        parts.push(
-          {
-            geometry: this.geometryQuality.prism(
-              0.44,
-              0.31,
-              0.1,
-              'z',
-              'thinMechanical',
-            ),
-            color: theme.undercarriage,
-            family: 'rubber',
-            position: [x, lightY, length / 2 + 0.29],
-          },
-          {
-            geometry: this.geometryQuality.prism(
-              0.26,
-              0.16,
-              0.04,
-              'z',
-              'thinMechanical',
-            ),
-            color: theme.headlight,
-            family: 'emissiveAccent',
-            position: [x, lightY, length / 2 + 0.335],
-          },
-        )
-      }
-    }
-  }
-
-  private appendTrainFrontModule(
-    parts: ColoredGeometryPart[],
-    family: TrainFrontFamily,
-    length: number,
-    form: ReturnType<typeof getTrainFormDimensions>,
-    theme: TrainPalette,
-  ) {
-    const shell = TRAIN_FRONT_SYSTEM.shell[family]
-    const windshield = TRAIN_FRONT_SYSTEM.windshield[family]
-    const frontUsableHeight = form.roofDeckBottomY - TRAIN_FORM.bodyBottom
-    const shellColor = family === 'rounded-commuter' ? theme.secondary : theme.primary
-    const accentColor = family === 'rounded-commuter' ? theme.primary : theme.secondary
-    const shellKey = [
-      family,
-      frontUsableHeight.toFixed(3),
-      shell.depth.toFixed(3),
-      'front-shell',
-    ].join(':')
-    parts.push({
-      geometry: this.cloneTrainComponent(shellKey, () => createSectionedFrontShellGeometry({
-        backWidth: TRAIN_FORM.maxBodyWidth,
-        frontBottomWidth: TRAIN_FORM.maxBodyWidth * shell.frontBottomWidthScale,
-        frontTopWidth: TRAIN_FORM.maxBodyWidth * shell.frontTopWidthScale,
-        height: frontUsableHeight,
-        depth: shell.depth,
-        cornerCut: shell.cornerCut,
-        topRake: shell.topRake,
-      })),
-      color: shellColor,
-      family: 'paintedMetal',
-      position: [
-        0,
-        TRAIN_FORM.bodyBottom + frontUsableHeight / 2,
-        length / 2 + shell.depth / 2,
-      ],
-    })
-
-    const maskWidth = TRAIN_FORM.maxBodyWidth * windshield.maskWidthScale
-    const maskHeight = frontUsableHeight * windshield.maskHeightScale
-    const maskY = TRAIN_FORM.bodyBottom + frontUsableHeight * windshield.centerHeightScale
-    const insetPanel = (
-      label: string,
-      width: number,
-      height: number,
-      depth: number,
-      bottomScale: number,
-      topScale: number,
-      cornerCut: number,
-      topRake: number,
-    ) => this.cloneTrainComponent(
-      [label, width.toFixed(3), height.toFixed(3), 'stage-14-final-panel'].join(':'),
-      () => createSectionedFrontShellGeometry({
-        backWidth: width,
-        frontBottomWidth: width * bottomScale,
-        frontTopWidth: width * topScale,
-        height,
-        depth,
-        cornerCut,
-        topRake,
-      }),
-    )
-    if (family === 'rounded-commuter') {
-      const glassWidth = TRAIN_FORM.maxBodyWidth * windshield.glassWidthScale
-      const glassHeight = frontUsableHeight * windshield.glassHeightScale
-      parts.push(
-        {
-          geometry: insetPanel(
-            'commuter-mask',
-            maskWidth,
-            maskHeight,
-            0.09,
-            0.9,
-            0.96,
-            0.14,
-            0.035,
-          ),
-          color: theme.primary,
-          family: 'darkCoatedMetal',
-          position: [0, maskY, length / 2 + 0.28],
-          rotation: [windshield.rake, 0, 0],
-        },
-        {
-          geometry: insetPanel(
-            'commuter-glass',
-            glassWidth,
-            glassHeight,
-            0.04,
-            0.89,
-            0.95,
-            0.1,
-            0.025,
-          ),
-          color: theme.frontWindow,
-          family: 'stylizedGlass',
-          position: [0, maskY + 0.015, length / 2 + 0.315],
-          rotation: [windshield.rake, 0, 0],
-        },
-      )
-      for (const side of [-1, 1]) {
-        parts.push({
-          geometry: this.geometryQuality.prism(
-            0.16,
-            maskHeight * 0.82,
-            0.12,
-            'z',
-            'thinMechanical',
-          ),
-          color: theme.primary,
-          family: 'paintedMetal',
-          position: [
-            side * (maskWidth / 2 + 0.075),
-            maskY - 0.02,
-            length / 2 + 0.22,
-          ],
-        })
-      }
-      parts.push(
-        {
-          geometry: this.geometryQuality.prism(
-            TRAIN_FORM.maxBodyWidth * 0.89,
-            Math.min(0.75, form.lowerBandHeight * 1.25),
-            0.16,
-            'z',
-            'vehicleBody',
-          ),
-          color: accentColor,
-          family: 'paintedMetal',
-          position: [0, form.lowerBandTopY + 0.16, length / 2 + 0.265],
-        },
-        {
-          geometry: this.geometryQuality.prism(
-            TRAIN_FORM.maxBodyWidth * 0.82,
-            0.26,
-            0.13,
-            'z',
-            'vehicleBody',
-          ),
-          color: theme.primary,
-          family: 'paintedMetal',
-          position: [0, form.roofDeckBottomY - 0.15, length / 2 + 0.245],
-        },
-      )
-    } else {
-      const sideGlassWidth = TRAIN_FORM.maxBodyWidth * windshield.glassWidthScale
-      const glassHeight = frontUsableHeight * windshield.glassHeightScale
-      const glassX = maskWidth * 0.29
-      parts.push({
-        geometry: insetPanel(
-          'metro-mask',
-          maskWidth,
-          maskHeight,
-          0.1,
-          0.95,
-          0.89,
-          0.13,
-          0.018,
-        ),
-        color: theme.undercarriage,
-        family: 'darkCoatedMetal',
-        position: [0, maskY, length / 2 + 0.285],
-      })
-      for (const x of [-glassX, glassX]) {
-        parts.push({
-          geometry: this.geometryQuality.prism(
-            sideGlassWidth,
-            glassHeight,
-            0.05,
-            'z',
-            'vehicleBody',
-          ),
-          color: theme.secondary,
-          family: 'stylizedGlass',
-          position: [x, maskY + maskHeight * 0.07, length / 2 + 0.335],
-          rotation: [windshield.rake, 0, 0],
-        })
-      }
-      parts.push(
-        {
-          geometry: this.geometryQuality.prism(
-            0.6,
-            maskHeight * 0.88,
-            0.08,
-            'z',
-            'vehicleBody',
-          ),
-          color: theme.primary,
-          family: 'paintedMetal',
-          position: [0, maskY - 0.04, length / 2 + 0.29],
-        },
-        {
-          geometry: this.geometryQuality.prism(
-            0.46,
-            maskHeight * 0.8,
-            0.045,
-            'z',
-            'thinMechanical',
-          ),
-          color: theme.secondary,
-          family: 'paintedMetal',
-          position: [0, maskY - 0.04, length / 2 + 0.315],
-        },
-        {
-          geometry: this.geometryQuality.prism(
-            0.32,
-            glassHeight * 0.76,
-            0.035,
-            'z',
-            'thinMechanical',
-          ),
-          color: theme.glass,
-          family: 'stylizedGlass',
-          position: [0, maskY + maskHeight * 0.09, length / 2 + 0.34],
-        },
-        {
-          geometry: this.geometryQuality.prism(
-            TRAIN_FORM.maxBodyWidth * 0.88,
-            0.3,
-            0.12,
-            'z',
-            'vehicleBody',
-          ),
-          color: theme.primary,
-          family: 'paintedMetal',
-          position: [0, form.roofDeckBottomY - 0.17, length / 2 + 0.245],
-        },
-      )
-    }
-
-    this.appendTrainHeadlights(parts, family, length, form, theme)
-    this.appendTrainLowerFront(parts, length, theme, accentColor)
-  }
-
-  private appendTrainRearModule(
-    parts: ColoredGeometryPart[],
-    length: number,
-    form: ReturnType<typeof getTrainFormDimensions>,
-    theme: TrainPalette,
-    family: TrainFrontFamily,
-  ) {
-    const frontUsableHeight = form.roofDeckBottomY - TRAIN_FORM.bodyBottom
-    const rearWindowY = TRAIN_FORM.bodyBottom + frontUsableHeight * 0.67
-    const shellColor = family === 'rounded-commuter' ? theme.secondary : theme.primary
-    parts.push(
-      {
-        geometry: this.geometryQuality.prism(
-          TRAIN_FORM.maxBodyWidth,
-          frontUsableHeight,
-          0.12,
-          'z',
-          'vehicleBody',
-        ),
-        color: shellColor,
-        family: 'paintedMetal',
-        position: [0, TRAIN_FORM.bodyBottom + frontUsableHeight / 2, -length / 2 + 0.06],
-      },
-      {
-        geometry: this.geometryQuality.prism(
-          TRAIN_FORM.maxBodyWidth * 0.82,
-          frontUsableHeight * 0.38,
-          0.08,
-          'z',
-          'vehicleBody',
-        ),
-        color: theme.undercarriage,
-        family: 'darkCoatedMetal',
-        position: [0, rearWindowY, -length / 2 - 0.025],
-      },
-      {
-        geometry: this.geometryQuality.prism(
-          TRAIN_FORM.maxBodyWidth * 0.7,
-          frontUsableHeight * 0.29,
-          0.035,
-          'z',
-          'vehicleBody',
-        ),
-        color: theme.frontWindow,
-        family: 'stylizedGlass',
-        position: [0, rearWindowY, -length / 2 - 0.052],
-      },
-      {
-        geometry: this.geometryQuality.prism(
-          TRAIN_FORM.maxBodyWidth * 0.9,
-          TRAIN_FRONT_SYSTEM.lowerBody.skirtHeight,
-          0.07,
-          'z',
-          'vehicleBody',
-        ),
-        color: theme.undercarriage,
-        family: 'darkCoatedMetal',
-        position: [
-          0,
-          TRAIN_FRONT_SYSTEM.runningGear.railHeadTop + 0.035 +
-            TRAIN_FRONT_SYSTEM.lowerBody.skirtHeight / 2,
-          -length / 2 - 0.03,
-        ],
-      },
-    )
-    for (const x of [-TRAIN_FORM.maxBodyWidth * 0.34, TRAIN_FORM.maxBodyWidth * 0.34]) {
-      parts.push(
-        {
-          geometry: this.cloneTrainComponent(
-            'stage-14r-rear-marker-housing-0.11x0.035x8',
-            () => new THREE.CylinderGeometry(0.11, 0.11, 0.035, 8),
-          ),
-          color: theme.undercarriage,
-          family: 'rubber',
-          position: [x, form.lowerBandTopY + 0.05, -length / 2 - 0.038],
-          rotation: [Math.PI / 2, 0, 0],
-        },
-        {
-          geometry: this.cloneTrainComponent(
-            'stage-14r-rear-marker-lens-0.07x0.02x8',
-            () => new THREE.CylinderGeometry(0.07, 0.07, 0.02, 8),
-          ),
-          color: WORLD_PALETTE.gameplay.warningLight,
-          family: 'emissiveAccent',
-          position: [x, form.lowerBandTopY + 0.05, -length / 2 - 0.06],
-          rotation: [Math.PI / 2, 0, 0],
-        },
-      )
-    }
-  }
-
-  private createTrainModuleGeometry(
-    themeIndex: number,
-    role: TrainModuleRole,
-    roofRoute: boolean,
-  ) {
-    const normalizedTheme = ((themeIndex % TRAIN_PALETTES.length) + TRAIN_PALETTES.length) %
-      TRAIN_PALETTES.length
-    const theme = TRAIN_PALETTES[normalizedTheme]
-    const frontFamily = getTrainFrontFamily(normalizedTheme)
-    const length = TRAIN_LENGTH_SYSTEM.wagonLength
-    const roofHeight = roofRoute ? TRAIN_ROOF_HEIGHT : OBSTACLE_TRAIN_ROOF_HEIGHT
-    const form = getTrainFormDimensions(roofHeight)
-    const legacyBodyHeight = form.roofDeckBottomY - TRAIN_FORM.bodyBottom
-    const visibleSideBandBottom = TRAIN_FRONT_SYSTEM.runningGear.railHeadTop + 0.16
-    const visibleSideBandHeight = form.lowerBandTopY - visibleSideBandBottom
-    const sideWindowDepth = 0.035
-    const sideDoorDepth = TRAIN_FORM.sideDetailMaxDepth
-    const sideGlassDepth = 0.025
-    const sideSurfaceX = (side: number, depth: number) => side * (
-      TRAIN_FORM.maxBodyWidth / 2 + depth / 2 + TRAIN_FORM.sideDetailGap
-    )
-    const parts: ColoredGeometryPart[] = [
-      {
-        geometry: this.geometryQuality.box(
-          TRAIN_FORM.maxBodyWidth,
-          form.mainBodyHeight,
-          length,
-          'vehicleBody',
-        ),
-        color: theme.primary,
-        family: 'paintedMetal',
-        position: [0, form.mainBodyBottomY + form.mainBodyHeight / 2, 0],
-      },
-      {
-        geometry: this.geometryQuality.prism(
-          TRAIN_FORM.lowerBandWidth,
-          visibleSideBandHeight,
-          length,
-          'z',
-          'vehicleBody',
-        ),
-        color: theme.secondary,
-        family: 'paintedMetal',
-        position: [0, visibleSideBandBottom + visibleSideBandHeight / 2, 0],
-      },
-      {
-        geometry: createTaperedPrismGeometry(
-          TRAIN_FORM.maxBodyWidth,
-          TRAIN_FORM.roofDeckWidth,
-          form.upperShoulderHeight,
-          length,
-        ),
-        color: theme.primary,
-        family: 'paintedMetal',
-        position: [0, form.upperShoulderBottomY, 0],
-      },
-      {
-        geometry: this.geometryQuality.prism(
-          TRAIN_FORM.roofDeckWidth,
-          TRAIN_FORM.roofDeckThickness,
-          length,
-          'z',
-          'vehicleBody',
-          { referenceDimension: TRAIN_FORM.roofDeckWidth },
-        ),
-        color: theme.roof,
-        family: 'darkCoatedMetal',
-        position: [0, form.roofDeckCenterY, 0],
-      },
-    ]
-
-    const windowY = TRAIN_FORM.bodyBottom + legacyBodyHeight * 0.64
-    const windowCount = 2
-    const windowSpacing = (length - 2.1) / windowCount
-    for (let i = 0; i < windowCount; i += 1) {
-      const z = -length / 2 + 1.1 + windowSpacing * (i + 0.5)
-      for (const side of [-1, 1]) {
-        parts.push({
-          geometry: new THREE.BoxGeometry(
-            sideWindowDepth,
-            PROPORTIONS.train.windowHeight,
-            Math.min(1.72, windowSpacing * 0.68),
-          ),
-          color: theme.window,
-          family: 'stylizedGlass',
-          position: [sideSurfaceX(side, sideWindowDepth), windowY, z],
-        })
-      }
-    }
-
-    const doorZs = [0]
-    for (const z of doorZs) {
-      for (const side of [-1, 1]) {
-        parts.push(
-          {
-            geometry: new THREE.BoxGeometry(
-              sideDoorDepth,
-              PROPORTIONS.train.doorHeight,
-              1.08,
-            ),
-            color: theme.secondary,
-            family: 'paintedMetal',
-            position: [
-              sideSurfaceX(side, sideDoorDepth),
-              TRAIN_FORM.bodyBottom + PROPORTIONS.train.doorHeight / 2,
-              z,
-            ],
-          },
-          {
-            geometry: new THREE.BoxGeometry(sideGlassDepth, 0.56, 0.62),
-            color: theme.glass,
-            family: 'stylizedGlass',
-            position: [sideSurfaceX(side, sideGlassDepth), 1.55, z],
-          },
-        )
-      }
-    }
-
-    for (const z of [-length * 0.27, length * 0.27]) {
-      parts.push({
-        geometry: new THREE.BoxGeometry(1.54, 0.09, 0.76),
-        color: theme.trim,
-        family: 'paintedComposite',
-        position: [0, roofHeight + 0.045, z],
-      })
-    }
-
-    this.appendTrainRunningGear(parts, length, theme)
-    if (role === 'front') this.appendTrainFrontModule(parts, frontFamily, length, form, theme)
-    if (role === 'rear') this.appendTrainRearModule(parts, length, form, theme, frontFamily)
-    const geometry = mergeColoredParts(parts)
-    geometry.name = `stage-15-${frontFamily}-${role}-wagon-${
-      roofRoute ? 'roof' : 'obstacle'
-    }`
-    return geometry
-  }
-
-  /** Development-only matched-view harness; never enabled by production code. */
   private createTrainDiagnostic() {
     const mode = this.trainDiagnosticMode
     if (!mode) return
@@ -3444,193 +1652,12 @@ export class RunnerEngine {
   }
 
   private createRampShellGeometry(descending: boolean) {
-    const cacheKey = descending ? 'descending' : 'ascending'
-    const cached = this.rampGeometryCache.get(cacheKey)
-    if (cached) return cached
-
-    const shell = RAMP_VISUAL_SHELL
-    const angle = RAMP_VISUAL_ANGLE_RADIANS * (descending ? -1 : 1)
-    const slopeCenterY = shell.roofHeight / 2 - Math.cos(angle) * shell.deckThickness / 2
-    const parts: ColoredGeometryPart[] = []
-    const addSlopePart = (
-      geometry: THREE.BufferGeometry,
-      color: number,
-      family: MaterialFamilyId,
-      localPosition: [number, number, number] = [0, 0, 0],
-    ) => {
-      const [x, y, z] = localPosition
-      parts.push({
-        geometry,
-        color,
-        family,
-        position: [
-          x,
-          slopeCenterY + y * Math.cos(angle) - z * Math.sin(angle),
-          y * Math.sin(angle) + z * Math.cos(angle),
-        ],
-        rotation: [angle, 0, 0],
-      })
+    const direction = descending ? 'descending' : 'ascending'
+    let geometry = this.rampGeometryCache.get(direction)
+    if (!geometry) {
+      geometry = this.models.compose([{ asset: descending ? 'ramp-down' : 'ramp-up' }])
+      this.rampGeometryCache.set(direction, geometry)
     }
-
-    // The thick deck's upper plane is mathematically identical to the route collider.
-    addSlopePart(
-      this.geometryQuality.prism(
-        shell.width,
-        shell.deckThickness,
-        RAMP_VISUAL_SLOPE_LENGTH,
-        'z',
-        'plasticComposite',
-      ),
-      WORLD_PALETTE.gameplay.ramp,
-      'paintedComposite',
-    )
-    addSlopePart(
-      new THREE.BoxGeometry(shell.centerPanelWidth, 0.026, RAMP_VISUAL_SLOPE_LENGTH - 0.18),
-      WORLD_PALETTE.gameplay.rampHighlight,
-      'hardPlastic',
-      [0, shell.deckThickness / 2 + 0.014, 0],
-    )
-
-    const railLength = RAMP_VISUAL_SLOPE_LENGTH - shell.edgeRailEndClearance * 2
-    for (const side of [-1, 1]) {
-      addSlopePart(
-        this.geometryQuality.prism(
-          shell.edgeRailWidth,
-          shell.edgeRailHeight,
-          railLength,
-          'z',
-          'plasticComposite',
-        ),
-        WORLD_PALETTE.gameplay.rampLight,
-        'paintedComposite',
-        [
-          side * (shell.width / 2 - shell.edgeRailWidth / 2),
-          shell.deckThickness / 2 + shell.edgeRailHeight / 2 - 0.015,
-          0,
-        ],
-      )
-    }
-
-    // Broad, flush bands organize entry and roof hand-off without a raised snag.
-    const reinforcementOffset = RAMP_VISUAL_SLOPE_LENGTH / 2 - 0.28
-    for (const z of [-reinforcementOffset, reinforcementOffset]) {
-      addSlopePart(
-        new THREE.BoxGeometry(
-          shell.width - shell.edgeBandWidth * 2,
-          0.032,
-          shell.reinforcementDepth,
-        ),
-        WORLD_PALETTE.gameplay.rampEdge,
-        'paintedComposite',
-        [0, shell.deckThickness / 2 + 0.017, z],
-      )
-    }
-
-    const chevronSpacing = 0.83
-    for (let index = 0; index < shell.chevronCount; index += 1) {
-      addSlopePart(
-        createRampChevronGeometry(),
-        WORLD_PALETTE.gameplay.rampLight,
-        'paintedComposite',
-        [
-          0,
-          shell.deckThickness / 2 + 0.034,
-          (index - (shell.chevronCount - 1) / 2) * chevronSpacing,
-        ],
-      )
-    }
-
-    // Two filled side wedges create the silhouette while preserving an open underside.
-    for (const side of [-1, 1]) {
-      parts.push({
-        geometry: createRampSidePanelGeometry(descending),
-        color: WORLD_PALETTE.gameplay.rampEdge,
-        family: 'paintedComposite',
-        position: [
-          side * (shell.width / 2 - shell.sidePanelThickness / 2),
-          0,
-          0,
-        ],
-      })
-    }
-
-    const highEndSign = descending ? 1 : -1
-    const groundEndSign = -highEndSign
-    const highSupportZ = highEndSign * (shell.length / 2 - shell.supportLongitudinalInset)
-    const highSurface = getRampVisualSurfaceHeight(highSupportZ, descending)
-    const postHeight = highSurface - shell.deckThickness - shell.supportFootHeight
-    const supportX = shell.width / 2 - shell.supportInset
-    for (const side of [-1, 1]) {
-      const x = side * supportX
-      parts.push(
-        {
-          geometry: this.geometryQuality.prism(
-            shell.supportPostWidth,
-            postHeight,
-            shell.supportPostWidth,
-            'y',
-            'thinMechanical',
-          ),
-          color: WORLD_PALETTE.gameplay.rampSupport,
-          family: 'darkCoatedMetal',
-          position: [x, shell.supportFootHeight + postHeight / 2, highSupportZ],
-        },
-        {
-          geometry: new THREE.BoxGeometry(
-            shell.supportFootWidth,
-            shell.supportFootHeight,
-            shell.supportFootDepth,
-          ),
-          color: WORLD_PALETTE.gameplay.rampFoot,
-          family: 'darkCoatedMetal',
-          position: [x, shell.supportFootHeight / 2, highSupportZ],
-        },
-        {
-          geometry: new THREE.BoxGeometry(
-            shell.supportFootWidth,
-            shell.supportFootHeight,
-            shell.supportFootDepth,
-          ),
-          color: WORLD_PALETTE.gameplay.rampFoot,
-          family: 'darkCoatedMetal',
-          position: [
-            x,
-            shell.supportFootHeight / 2,
-            groundEndSign * (shell.length / 2 - shell.supportFootDepth / 2),
-          ],
-        },
-      )
-    }
-    parts.push({
-      geometry: new THREE.BoxGeometry(
-        shell.width - shell.supportInset * 2,
-        0.14,
-        shell.supportPostWidth,
-      ),
-      color: WORLD_PALETTE.gameplay.rampSupport,
-      family: 'darkCoatedMetal',
-      position: [0, highSurface - shell.deckThickness - 0.08, highSupportZ],
-    })
-
-    // A low inset nose visually joins the riding panel to track/roof support planes.
-    parts.push({
-      geometry: new THREE.BoxGeometry(
-        shell.width - shell.edgeBandWidth * 2,
-        shell.entryNoseHeight,
-        shell.entryNoseLength,
-      ),
-      color: WORLD_PALETTE.gameplay.rampHighlight,
-      family: 'hardPlastic',
-      position: [
-        0,
-        shell.entryNoseHeight / 2,
-        groundEndSign * (shell.length / 2 - shell.entryNoseLength / 2),
-      ],
-    })
-
-    const geometry = mergeColoredParts(parts)
-    geometry.name = `stage-22-${cacheKey}-ramp-visual-shell`
-    this.rampGeometryCache.set(cacheKey, geometry)
     return geometry
   }
 
@@ -3672,37 +1699,7 @@ export class RunnerEngine {
   }
 
   private createCoinInstances() {
-    const geometry = mergeColoredParts([
-      {
-        geometry: new THREE.CylinderGeometry(
-          PROPORTIONS.coin.radius,
-          PROPORTIONS.coin.radius,
-          PROPORTIONS.coin.thickness,
-          14,
-        ),
-        color: WORLD_PALETTE.reward.gold,
-        family: 'rewardMetal',
-        rotation: [Math.PI / 2, 0, 0],
-      },
-      {
-        geometry: new THREE.TorusGeometry(PROPORTIONS.coin.radius, PROPORTIONS.coin.rimRadius, 6, 14),
-        color: WORLD_PALETTE.reward.rim,
-        family: 'rewardMetal',
-      },
-      {
-        geometry: new THREE.ShapeGeometry(createBoltShape(PROPORTIONS.coin.boltScale)),
-        color: WORLD_PALETTE.reward.face,
-        family: 'rewardMetal',
-        position: [0, 0, PROPORTIONS.coin.thickness / 2 + 0.012],
-      },
-      {
-        geometry: new THREE.ShapeGeometry(createBoltShape(PROPORTIONS.coin.boltScale)),
-        color: WORLD_PALETTE.reward.face,
-        family: 'rewardMetal',
-        position: [0, 0, -(PROPORTIONS.coin.thickness / 2 + 0.012)],
-        rotation: [0, Math.PI, 0],
-      },
-    ])
+    const geometry = this.models.compose([{ asset: 'coin' }])
     const instances = new THREE.InstancedMesh(geometry, this.cityMaterial, this.coins.length)
     instances.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
     instances.castShadow = false
@@ -3731,13 +1728,13 @@ export class RunnerEngine {
   private createEffects() {
     const ringMaterial = flatMaterial(WORLD_PALETTE.effects.landing, 0)
     ringMaterial.depthWrite = false
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.76, 24), ringMaterial)
+    const ring = new THREE.Mesh(this.models.compose([{ asset: 'landing-ring' }]), ringMaterial)
     ring.rotation.x = -Math.PI / 2
     ring.visible = false
     this.landingRing = ring
     this.scene.add(ring)
 
-    const sparkleGeometry = new THREE.OctahedronGeometry(0.11, 0)
+    const sparkleGeometry = this.models.compose([{ asset: 'spark' }])
     for (let burstIndex = 0; burstIndex < 4; burstIndex += 1) {
       const group = new THREE.Group()
       const burstMaterial = new THREE.MeshBasicMaterial({
@@ -3758,582 +1755,60 @@ export class RunnerEngine {
   }
 
   private createTrackSystem() {
-    const pedestrian = PEDESTRIAN_CORRIDOR
-    const platformBodyInnerEdge = pedestrian.platformInnerEdge + pedestrian.trackEdgeBandWidth
-    const platformBodyCenter = (platformBodyInnerEdge + pedestrian.platformOuterEdge) / 2
-    const platformBodyWidth = pedestrian.platformOuterEdge - platformBodyInnerEdge
-    const centralFoundationTop = TRACK_SYSTEM.vertical.foundationTop
-    const platformSlabHeight = pedestrian.platformSurfaceTop -
-      pedestrian.platformCapThickness - pedestrian.platformSlabBottom
-    const platformSlabY = pedestrian.platformSlabBottom + platformSlabHeight / 2
-    const gantryBeamBottom = OVERHEAD_GANTRY_HEIGHT - 0.17 / 2
-    const foundationParts: ColoredGeometryPart[] = [{
-      geometry: new THREE.BoxGeometry(
-        pedestrian.platformOuterEdge * 2,
-        WORLD_WIDTH.centralFoundationDepth,
-        TRACK_LENGTH,
-      ),
-      color: WORLD_PALETTE.track.foundation,
-      family: 'rawConcrete',
-      position: [
-        0,
-        centralFoundationTop - WORLD_WIDTH.centralFoundationDepth / 2,
-        0,
-      ],
-    }]
-    const bedParts: ColoredGeometryPart[] = [{
-      geometry: this.trackGeometryCache.clone('bed-shell', createTrackBedGeometry),
-      color: WORLD_PALETTE.track.ballast,
-      family: 'trackBed',
-    }]
-    const railParts: ColoredGeometryPart[] = []
-    const sleeperParts: ColoredGeometryPart[] = []
-    const plateTileParts: ColoredGeometryPart[] = []
-    const fastenerTileParts: ColoredGeometryPart[] = []
-    const ballastTileParts: ColoredGeometryPart[] = []
-    const corridorParts: ColoredGeometryPart[] = []
-    const segmentStart = -TRACK_LENGTH / 2
-    const sleeperPositions = getSleeperPositions(segmentStart, TRACK_LENGTH / 2)
-    const detailSleeperOffsets = getTrackDetailSleeperOffsets()
+    const rails: TransitPlacement[] = LANES.flatMap((lane) => (
+      getRailCenterlines(lane).map((x) => ({
+        asset: 'rail',
+        position: [x, TRACK_SYSTEM.vertical.railFootBottom, 0],
+      }))
+    ))
+    const sleepers: TransitPlacement[] = LANES.flatMap((x) => (
+      getSleeperPositions(-TRACK_LENGTH / 2, TRACK_LENGTH / 2).map((z) => ({
+        asset: 'sleeper',
+        position: [x, (TRACK_SYSTEM.vertical.sleeperBottom + TRACK_SYSTEM.vertical.sleeperTop) / 2, z],
+      }))
+    ))
+    const bed = [{ asset: 'track-bed' }]
+    const mode = this.trackDiagnosticMode
+    const base = mode === 'rails' ? rails
+      : mode === 'sleepers' ? sleepers
+      : mode === 'bed' || mode === 'ballast' ? bed
+      : [{ asset: 'station-floor' }, { asset: 'catenary' }, ...bed,
+        ...sleepers.map((sleeper) => ({ ...sleeper, asset: 'distant-sleeper' })), ...rails]
 
-    for (const trackCenter of LANES) {
-      for (const railCenter of getRailCenterlines(trackCenter)) {
-        railParts.push({
-          geometry: this.trackGeometryCache.clone('rail-profile', createRailProfileGeometry),
-          color: WORLD_PALETTE.track.rail,
-          family: 'bareMetal',
-          position: [railCenter, TRACK_SYSTEM.vertical.railFootBottom, 0],
-        })
-      }
-      for (const z of sleeperPositions) {
-        sleeperParts.push({
-          geometry: this.trackGeometryCache.clone('sleeper', () => (
-            this.geometryQuality.topPrism(
-              TRACK_SYSTEM.sleeper.length,
-              TRACK_SYSTEM.sleeper.height,
-              TRACK_SYSTEM.sleeper.depth,
-              'x',
-              'smallCityProp',
-              { referenceDimension: TRACK_SYSTEM.sleeper.depth },
-            )
-          )),
-          color: WORLD_PALETTE.track.sleeper,
-          family: 'wood',
-          position: [
-            trackCenter,
-            TRACK_SYSTEM.vertical.sleeperBottom + TRACK_SYSTEM.sleeper.height / 2,
-            z,
-          ],
-        })
-      }
-    }
-
-    // One local tile is instanced across tracks and segments. It contains three
-    // complete rail-to-sleeper connections, so obstacles can suppress a 4.5 m
-    // footprint without creating per-plate or per-clip draw calls.
-    for (const z of detailSleeperOffsets) {
-      for (const railCenter of getRailCenterlines(0)) {
-        plateTileParts.push({
-          geometry: this.trackGeometryCache.clone('tie-plate-stage-13r', () => (
-            this.geometryQuality.topPrism(
-              TRACK_SYSTEM.plate.width,
-              TRACK_SYSTEM.plate.height,
-              TRACK_SYSTEM.plate.depth,
-              'x',
-              'thinMechanical',
-              { referenceDimension: TRACK_SYSTEM.plate.width },
-            )
-          )),
-          color: WORLD_PALETTE.track.railFoot,
-          family: 'darkCoatedMetal',
-          position: [
-            railCenter,
-            TRACK_SYSTEM.vertical.plateBottom + TRACK_SYSTEM.plate.height / 2,
-            z,
-          ],
-        })
-        for (const side of [-1, 1]) {
-          const clipOffset = TRACK_SYSTEM.rail.footWidth / 2 +
-            TRACK_SYSTEM.fastener.railClearance + TRACK_SYSTEM.fastener.width / 2
-          fastenerTileParts.push({
-            geometry: this.trackGeometryCache.clone(
-              'fastener-clip-stage-13r',
-              createFastenerClipGeometry,
-            ),
-            color: WORLD_PALETTE.track.railFoot,
-            family: 'darkCoatedMetal',
-            position: [
-              railCenter + side * clipOffset,
-              TRACK_SYSTEM.vertical.plateTop,
-              z,
-            ],
-            rotation: [0, side > 0 ? Math.PI : 0, 0],
-          })
-        }
-      }
-    }
-
-    // Thirty-six coarse tetrahedra form one reusable ballast tile. The stones
-    // use deterministic, bounded transforms and existing Stage 6 palette roles.
-    const ballastColors = [
-      WORLD_PALETTE.track.ballast,
-      WORLD_PALETTE.track.ballast,
-      WORLD_PALETTE.track.laneOuter,
-      WORLD_PALETTE.track.laneCenter,
-    ] as const
-    const ballast = TRACK_SYSTEM.ballast
-    const usableHalfWidth = ballast.trackHalfWidth - ballast.stoneRadiusMax
-    for (let row = 0; row < ballast.rows; row += 1) {
-      const zBase = -ballast.tileLength / 2 + ballast.tileLength * (row + 0.5) / ballast.rows
-      for (let column = 0; column < ballast.columns; column += 1) {
-        const stoneIndex = row * ballast.columns + column
-        const hash = Math.abs(Math.sin((stoneIndex + 1) * 91.731 + row * 17.17))
-        const radius = THREE.MathUtils.lerp(
-          ballast.stoneRadiusMin,
-          ballast.stoneRadiusMax,
-          hash,
-        )
-        const halfHeight = THREE.MathUtils.lerp(
-          ballast.stoneHalfHeightMin,
-          ballast.stoneHalfHeightMax,
-          Math.abs(Math.sin((stoneIndex + 4) * 43.117)),
-        )
-        const columnRatio = column / (ballast.columns - 1)
-        const xJitter = (Math.sin((stoneIndex + 3) * 12.9898) * 0.055)
-        const zJitter = (Math.cos((stoneIndex + 7) * 7.233) * 0.09)
-        ballastTileParts.push({
-          geometry: this.trackGeometryCache.clone(
-            'ballast-stone-stage-13r',
-            () => new THREE.TetrahedronGeometry(1, 0),
-          ),
-          color: ballastColors[Math.min(3, Math.floor(hash * ballastColors.length))],
-          family: 'trackBed',
-          position: [
-            THREE.MathUtils.lerp(-usableHalfWidth, usableHalfWidth, columnRatio) + xJitter,
-            TRACK_SYSTEM.vertical.ballastBottom + halfHeight,
-            zBase + zJitter,
-          ],
-          rotation: [hash * 0.24, hash * Math.PI, (1 - hash) * 0.2],
-          scale: [
-            radius * (0.88 + (stoneIndex % 3) * 0.08),
-            halfHeight,
-            radius * (0.76 + ((stoneIndex + 1) % 4) * 0.07),
-          ],
-        })
-      }
-    }
-
-    for (const side of [-1, 1]) {
-      // Stage 16 owns non-overlapping lateral bands. Each band meets its neighbor
-      // at one boundary, so distinct face colors cannot create coplanar flicker.
-      const sidewalkInnerEdge = pedestrian.platformOuterEdge
-      const sidewalkOuterEdge = pedestrian.sidewalkOuterEdge - pedestrian.curbWidth
-      const sidewalkWidth = sidewalkOuterEdge - sidewalkInnerEdge
-      const sidewalkSlabHeight = pedestrian.sidewalkSurfaceTop - pedestrian.sidewalkSlabBottom
-      const serviceWidth = WORLD_WIDTH.serviceOuterEdge - pedestrian.sidewalkOuterEdge
-      const buildingZoneWidth = WORLD_WIDTH.buildingZoneOuterEdge - WORLD_WIDTH.serviceOuterEdge
-      const outerServiceWidth = WORLD_WIDTH.outerServiceEdge - WORLD_WIDTH.buildingZoneOuterEdge
-      const cityEnvelopeWidth = WORLD_WIDTH.cityGroundOuterEdge - WORLD_WIDTH.outerServiceEdge
-      const sideFoundationWidth = WORLD_WIDTH.cityGroundOuterEdge - pedestrian.platformOuterEdge
-      const sideFoundationCenter = (pedestrian.platformOuterEdge + WORLD_WIDTH.cityGroundOuterEdge) / 2
-      corridorParts.push(
-        {
-          geometry: new THREE.BoxGeometry(
-            sideFoundationWidth,
-            WORLD_WIDTH.foundationDepth,
-            TRACK_LENGTH,
-          ),
-          color: side < 0
-            ? WORLD_PALETTE.track.sideFoundationLeft
-            : WORLD_PALETTE.track.sideFoundationRight,
-          family: 'rawConcrete',
-          position: [
-            side * sideFoundationCenter,
-            WORLD_WIDTH.citySurfaceTop - WORLD_WIDTH.foundationDepth / 2,
-            0,
-          ],
-        },
-        {
-          geometry: this.geometryQuality.openTopPrism(
-            platformBodyWidth,
-            platformSlabHeight,
-            TRACK_LENGTH,
-            'z',
-            'concretePlatform',
-          ),
-          color: WORLD_PALETTE.track.platformSlab,
-          family: 'rawConcrete',
-          position: [side * platformBodyCenter, platformSlabY, 0],
-        },
-        {
-          geometry: this.geometryQuality.openTopPrism(
-            platformBodyWidth,
-            pedestrian.platformCapThickness,
-            TRACK_LENGTH,
-            'z',
-            'concretePlatform',
-          ),
-          color: WORLD_PALETTE.track.platformTop,
-          family: 'paintedPlaster',
-          position: [
-            side * platformBodyCenter,
-            pedestrian.platformSurfaceTop - pedestrian.platformCapThickness / 2,
-            0,
-          ],
-        },
-        {
-          geometry: this.geometryQuality.openTopPrism(
-            pedestrian.safetyStripWidth,
-            0.045,
-            TRACK_LENGTH,
-            'z',
-            'thinMechanical',
-          ),
-          color: WORLD_PALETTE.track.platformMarker,
-          family: 'paintedComposite',
-          position: [
-            side * (platformBodyInnerEdge + pedestrian.safetyStripWidth / 2 + 0.08),
-            pedestrian.platformSurfaceTop + 0.0225,
-            0,
-          ],
-        },
-        {
-          geometry: this.geometryQuality.openTopPrism(
-            pedestrian.trackEdgeBandWidth,
-            pedestrian.platformSurfaceTop - pedestrian.platformSlabBottom,
-            TRACK_LENGTH,
-            'z',
-            'concretePlatform',
-            { referenceDimension: pedestrian.trackEdgeBandWidth },
-          ),
-          color: WORLD_PALETTE.track.platformEdge,
-          family: 'architecturalPanel',
-          position: [
-            side * (pedestrian.platformInnerEdge + pedestrian.trackEdgeBandWidth / 2),
-            (pedestrian.platformSurfaceTop + pedestrian.platformSlabBottom) / 2,
-            0,
-          ],
-        },
-        {
-          geometry: this.geometryQuality.openTopPrism(
-            sidewalkWidth,
-            sidewalkSlabHeight,
-            TRACK_LENGTH,
-            'z',
-            'concretePlatform',
-          ),
-          color: side < 0 ? WORLD_PALETTE.track.sidewalkLeft : WORLD_PALETTE.track.sidewalkRight,
-          family: 'rawConcrete',
-          position: [
-            side * ((sidewalkInnerEdge + sidewalkOuterEdge) / 2),
-            pedestrian.sidewalkSlabBottom + sidewalkSlabHeight / 2,
-            0,
-          ],
-        },
-        {
-          geometry: this.geometryQuality.openTopPrism(
-            pedestrian.cityTransitionFaceThickness,
-            pedestrian.platformSurfaceTop - pedestrian.sidewalkSurfaceTop,
-            TRACK_LENGTH,
-            'z',
-            'concretePlatform',
-            { referenceDimension: pedestrian.cityTransitionFaceThickness },
-          ),
-          color: WORLD_PALETTE.track.platformSlab,
-          family: 'architecturalPanel',
-          position: [
-            side * (pedestrian.platformOuterEdge + pedestrian.cityTransitionFaceThickness / 2),
-            (pedestrian.platformSurfaceTop + pedestrian.sidewalkSurfaceTop) / 2,
-            0,
-          ],
-        },
-        {
-          geometry: this.geometryQuality.openTopPrism(
-            pedestrian.curbWidth,
-            pedestrian.curbFaceTop - pedestrian.sidewalkSlabBottom,
-            TRACK_LENGTH,
-            'z',
-            'concretePlatform',
-            { referenceDimension: pedestrian.curbWidth },
-          ),
-          color: WORLD_PALETTE.track.platformSlab,
-          family: 'rawConcrete',
-          position: [
-            side * (pedestrian.sidewalkOuterEdge - pedestrian.curbWidth / 2),
-            pedestrian.sidewalkSlabBottom +
-              (pedestrian.curbFaceTop - pedestrian.sidewalkSlabBottom) / 2,
-            0,
-          ],
-        },
-        {
-          geometry: this.geometryQuality.openTopPrism(
-            pedestrian.curbWidth + 0.02,
-            pedestrian.curbTop - pedestrian.curbFaceTop,
-            TRACK_LENGTH,
-            'z',
-            'concretePlatform',
-            { referenceDimension: pedestrian.curbWidth },
-          ),
-          color: WORLD_PALETTE.track.platformTop,
-          family: 'paintedPlaster',
-          position: [
-            side * (pedestrian.sidewalkOuterEdge - pedestrian.curbWidth / 2),
-            (pedestrian.curbTop + pedestrian.curbFaceTop) / 2,
-            0,
-          ],
-        },
-        {
-          geometry: new THREE.BoxGeometry(serviceWidth, 0.16, TRACK_LENGTH),
-          color: side < 0 ? WORLD_PALETTE.track.serviceLeft : WORLD_PALETTE.track.serviceRight,
-          family: 'asphalt',
-          position: [
-            side * ((pedestrian.sidewalkOuterEdge + WORLD_WIDTH.serviceOuterEdge) / 2),
-            WORLD_WIDTH.citySurfaceTop - 0.08,
-            0,
-          ],
-        },
-        {
-          geometry: new THREE.BoxGeometry(buildingZoneWidth, 0.18, TRACK_LENGTH),
-          color: side < 0
-            ? WORLD_PALETTE.track.buildingGroundLeft
-            : WORLD_PALETTE.track.buildingGroundRight,
-          family: 'asphalt',
-          position: [
-            side * ((WORLD_WIDTH.serviceOuterEdge + WORLD_WIDTH.buildingZoneOuterEdge) / 2),
-            WORLD_WIDTH.citySurfaceTop - 0.05,
-            0,
-          ],
-        },
-        {
-          geometry: new THREE.BoxGeometry(outerServiceWidth, 0.2, TRACK_LENGTH),
-          color: side < 0 ? WORLD_PALETTE.track.outerGroundLeft : WORLD_PALETTE.track.outerGroundRight,
-          family: 'asphalt',
-          position: [
-            side * ((WORLD_WIDTH.buildingZoneOuterEdge + WORLD_WIDTH.outerServiceEdge) / 2),
-            WORLD_WIDTH.citySurfaceTop - 0.06,
-            0,
-          ],
-        },
-        {
-          geometry: new THREE.BoxGeometry(cityEnvelopeWidth, 0.22, TRACK_LENGTH),
-          color: side < 0 ? WORLD_PALETTE.track.cityGroundLeft : WORLD_PALETTE.track.cityGroundRight,
-          family: 'asphalt',
-          position: [
-            side * ((WORLD_WIDTH.outerServiceEdge + WORLD_WIDTH.cityGroundOuterEdge) / 2),
-            WORLD_WIDTH.citySurfaceTop - 0.07,
-            0,
-          ],
-        },
-        {
-          geometry: new THREE.BoxGeometry(
-            WORLD_WIDTH.cityGroundOuterEdge - WORLD_WIDTH.serviceOuterEdge,
-            0.04,
-            2.6,
-          ),
-          color: side < 0 ? WORLD_PALETTE.track.crossingLeft : WORLD_PALETTE.track.crossingRight,
-          family: 'asphalt',
-          position: [
-            side * ((WORLD_WIDTH.serviceOuterEdge + WORLD_WIDTH.cityGroundOuterEdge) / 2),
-            WORLD_WIDTH.citySurfaceTop + 0.04,
-            5.8,
-          ],
-        },
-        {
-          geometry: new THREE.BoxGeometry(
-            WORLD_WIDTH.outerWallThickness,
-            WORLD_WIDTH.foundationDepth + 0.7,
-            TRACK_LENGTH,
-          ),
-          color: side < 0 ? WORLD_PALETTE.track.outerWallLeft : WORLD_PALETTE.track.outerWallRight,
-          family: 'rawConcrete',
-          position: [
-            side * (WORLD_WIDTH.cityGroundOuterEdge - WORLD_WIDTH.outerWallThickness / 2),
-            WORLD_WIDTH.citySurfaceTop - (WORLD_WIDTH.foundationDepth + 0.7) / 2,
-            0,
-          ],
-        },
+    const track = this.createTransitInstances(base, TRACK_SEGMENTS, mode
+      ? `stage-13r-track-isolation-${mode}`
+      : 'stage-13r-track-bed-rails-sleepers-platform-system')
+    this.trackInstances = track
+    if (!mode) {
+      this.detailedTrackInstances = this.createTransitInstances(
+        [{ asset: 'station-floor' }, { asset: 'station-tactile' }, { asset: 'catenary' }, ...bed, ...sleepers, ...rails],
+        TRACK_SEGMENTS,
+        'stage-13r-track-foreground',
       )
-      // Interior-only seams repeat on the exact segment divisor. Keeping them off
-      // segment ends prevents duplicates while preserving one world-space phase.
-      for (
-        let z = -TRACK_LENGTH / 2 + pedestrian.slabSeamSpacing / 2;
-        z < TRACK_LENGTH / 2;
-        z += pedestrian.slabSeamSpacing
-      ) {
-        corridorParts.push({
-          geometry: new THREE.BoxGeometry(
-            platformBodyWidth - pedestrian.safetyStripWidth - 0.35,
-            0.012,
-            pedestrian.slabSeamWidth,
-          ),
-          color: WORLD_PALETTE.track.platformMarker,
-          family: 'rawConcrete',
-          position: [
-            side * (platformBodyInnerEdge + pedestrian.safetyStripWidth + 0.16 +
-              (platformBodyWidth - pedestrian.safetyStripWidth - 0.35) / 2),
-            pedestrian.platformSurfaceTop + 0.006,
-            z,
-          ],
-        }, {
-          geometry: new THREE.BoxGeometry(
-            sidewalkWidth - 0.18,
-            0.012,
-            pedestrian.slabSeamWidth,
-          ),
-          color: WORLD_PALETTE.track.platformMarker,
-          family: 'rawConcrete',
-          position: [
-            side * (sidewalkInnerEdge + 0.09 + (sidewalkWidth - 0.18) / 2),
-            pedestrian.sidewalkSurfaceTop + 0.006,
-            z,
-          ],
-        })
-      }
     }
-    for (const x of [LANES[0], LANES[2]]) {
-      corridorParts.push({
-        geometry: new THREE.BoxGeometry(
-          PROPORTIONS.overhead.wireThickness,
-          PROPORTIONS.overhead.wireThickness,
-          TRACK_LENGTH,
-        ),
-        color: WORLD_PALETTE.infrastructure.cable,
-        family: 'darkCoatedMetal',
-        position: [x, OVERHEAD_WIRE_HEIGHT, 0],
-      })
-    }
-
-    const gantryPostLateralOffset = pedestrian.platformInnerEdge + PROPORTIONS.overhead.postRadiusBottom
-    const gantryBeamWidth = (gantryPostLateralOffset + 0.12) * 2
-    const overheadParts: ColoredGeometryPart[] = []
-    for (const side of [-1, 1]) {
-      overheadParts.push({
-        geometry: new THREE.CylinderGeometry(
-          PROPORTIONS.overhead.postRadiusTop,
-          PROPORTIONS.overhead.postRadiusBottom,
-          PROPORTIONS.overhead.postHeight,
-          8,
-        ),
-        color: WORLD_PALETTE.infrastructure.primary,
-        family: 'paintedMetal',
-        position: [side * gantryPostLateralOffset, PROPORTIONS.overhead.postHeight / 2, 0],
-      })
-    }
-    overheadParts.push({
-      geometry: this.geometryQuality.prism(
-        gantryBeamWidth,
-        PROPORTIONS.overhead.beamHeight,
-        PROPORTIONS.overhead.beamDepth,
-        'x',
-        'thinMechanical',
-      ),
-      color: WORLD_PALETTE.infrastructure.primary,
-      family: 'paintedMetal',
-      position: [0, gantryBeamBottom + PROPORTIONS.overhead.beamHeight / 2, 0],
-    })
-    for (const x of [LANES[0], LANES[2]]) {
-      overheadParts.push({
-        geometry: new THREE.BoxGeometry(
-          PROPORTIONS.overhead.dropperThickness,
-          0.62,
-          PROPORTIONS.overhead.dropperThickness,
-        ),
-        color: WORLD_PALETTE.infrastructure.primary,
-        family: 'darkCoatedMetal',
-        position: [x, OVERHEAD_GANTRY_HEIGHT - 0.4, 0],
-      })
-    }
-
-    const diagnosticParts = this.trackDiagnosticMode === 'rails'
-      ? railParts
-      : this.trackDiagnosticMode === 'sleepers'
-        ? sleeperParts
-        : this.trackDiagnosticMode === 'bed' || this.trackDiagnosticMode === 'ballast'
-          ? bedParts
-          : [...bedParts, ...sleeperParts, ...railParts]
-    const assembledTrackParts = this.trackDiagnosticMode
-      ? diagnosticParts
-      : [...foundationParts, ...bedParts, ...sleeperParts, ...railParts, ...corridorParts]
-    const tracks = new THREE.InstancedMesh(
-      mergeColoredParts(assembledTrackParts),
-      this.cityMaterial,
-      TRACK_SEGMENTS,
-    )
-    tracks.name = this.trackDiagnosticMode
-      ? `stage-13r-track-isolation-${this.trackDiagnosticMode}`
-      : 'stage-13r-track-bed-rails-sleepers-platform-system'
-    tracks.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-    tracks.receiveShadow = true
-    tracks.frustumCulled = false
-    this.trackInstances = tracks
-    const detailTileCount = this.trackDetailTileCenters.length
-    const detailCapacity = TRACK_SEGMENTS * detailTileCount * LANES.length
-    const includePlateBatch = !this.trackDiagnosticMode ||
-      ['full', 'plates', 'fasteners'].includes(this.trackDiagnosticMode)
-    const includeFastenerBatch = !this.trackDiagnosticMode ||
-      ['full', 'clips', 'fasteners'].includes(this.trackDiagnosticMode)
-    const includeBallastBatch = !this.trackDiagnosticMode ||
-      ['full', 'ballast'].includes(this.trackDiagnosticMode)
-    const connections = includePlateBatch
-      ? new THREE.InstancedMesh(
-        mergeColoredParts(plateTileParts),
-        this.cityMaterial,
-        detailCapacity,
+    const detailCapacity = TRACK_SEGMENTS * this.trackDetailTileCenters.length * LANES.length
+    if (!mode || ['full', 'plates', 'fasteners'].includes(mode)) {
+      this.trackConnectionInstances = this.createTransitInstances(
+        [{ asset: 'rail-plate' }], detailCapacity, 'stage-13r-track-connection-plate-tiles',
       )
-      : undefined
-    if (connections) {
-      connections.name = 'stage-13r-track-tie-plate-tiles'
-      connections.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-      connections.castShadow = false
-      connections.receiveShadow = true
-      connections.frustumCulled = false
-      this.trackConnectionInstances = connections
     }
-    const fasteners = includeFastenerBatch
-      ? new THREE.InstancedMesh(
-        mergeColoredParts(fastenerTileParts),
-        this.cityMaterial,
-        detailCapacity,
+    if (!mode || ['full', 'clips', 'fasteners'].includes(mode)) {
+      this.trackFastenerInstances = this.createTransitInstances(
+        [{ asset: 'rail-clip' }], detailCapacity, 'stage-13r-track-fastener-clip-tiles',
       )
-      : undefined
-    if (fasteners) {
-      fasteners.name = 'stage-13r-track-fastener-clip-tiles'
-      fasteners.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-      fasteners.castShadow = false
-      fasteners.receiveShadow = true
-      fasteners.frustumCulled = false
-      this.trackFastenerInstances = fasteners
     }
-    const ballastClusters = includeBallastBatch
-      ? new THREE.InstancedMesh(
-        mergeColoredParts(ballastTileParts),
-        this.cityMaterial,
-        detailCapacity,
+    if (!mode || ['full', 'ballast'].includes(mode)) {
+      this.trackBallastInstances = this.createTransitInstances(
+        [{ asset: 'ballast' }], detailCapacity, 'stage-13r-track-macro-ballast-tiles',
       )
-      : undefined
-    if (ballastClusters) {
-      ballastClusters.name = 'stage-13r-track-macro-ballast-tiles'
-      ballastClusters.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-      ballastClusters.castShadow = false
-      ballastClusters.receiveShadow = true
-      ballastClusters.frustumCulled = false
-      this.trackBallastInstances = ballastClusters
     }
-    const overheadGeometry = mergeColoredParts(overheadParts)
-    // The portal is unusually large relative to its origin. Keep complete local
-    // bounds for diagnostics even though both root and visual opt out of culling.
-    overheadGeometry.computeBoundingBox()
-    overheadGeometry.computeBoundingSphere()
+    const overheadGeometry = this.models.compose([{ asset: 'gantry' }])
     for (let index = 0; index < OVERHEAD_GANTRY_COUNT; index += 1) {
       const root = new THREE.Group()
       root.name = `stage-12-overhead-gantry-root-${index}`
-      root.frustumCulled = false
-
       const visual = new THREE.Mesh(overheadGeometry, this.cityMaterial)
       visual.name = `stage-12-overhead-gantry-visual-${index}`
-      visual.castShadow = false
       visual.receiveShadow = true
-      visual.frustumCulled = false
       root.add(visual)
       this.overheadGantries.push(root)
     }
@@ -4345,11 +1820,18 @@ export class RunnerEngine {
         overheadIndex += 1
       }
     }
+    this.scene.add(...this.overheadGantries)
     this.syncTrackInstances()
-    this.scene.add(tracks, ...this.overheadGantries)
-    if (connections) this.scene.add(connections)
-    if (fasteners) this.scene.add(fasteners)
-    if (ballastClusters) this.scene.add(ballastClusters)
+  }
+
+  private createTransitInstances(placements: TransitPlacement[], count: number, name: string) {
+    const mesh = new THREE.InstancedMesh(this.models.compose(placements), this.cityMaterial, count)
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    mesh.frustumCulled = false
+    mesh.receiveShadow = true
+    mesh.name = name
+    this.scene.add(mesh)
+    return mesh
   }
 
   private trackDetailTileOverlapsRamp(
@@ -4395,6 +1877,8 @@ export class RunnerEngine {
 
   private syncTrackInstances() {
     if (!this.trackInstances) return
+    let distantIndex = 0
+    let detailedIndex = 0
     let plateIndex = 0
     let fastenerIndex = 0
     let ballastIndex = 0
@@ -4403,7 +1887,14 @@ export class RunnerEngine {
       this.instanceTransform.rotation.set(0, 0, 0)
       this.instanceTransform.scale.set(1, 1, 1)
       this.instanceTransform.updateMatrix()
-      this.trackInstances.setMatrixAt(index, this.instanceTransform.matrix)
+      const trackZ = this.trackZs[index]
+      if (this.detailedTrackInstances && trackZ >= -51) {
+        this.detailedTrackInstances.setMatrixAt(detailedIndex, this.instanceTransform.matrix)
+        detailedIndex += 1
+      } else {
+        this.trackInstances.setMatrixAt(distantIndex, this.instanceTransform.matrix)
+        distantIndex += 1
+      }
       for (const tileCenter of this.trackDetailTileCenters) {
         const worldTileCenter = this.trackZs[index] + tileCenter
         const plateVisible = Boolean(this.trackConnectionInstances) &&
@@ -4456,7 +1947,12 @@ export class RunnerEngine {
       overhead.scale.setScalar(1)
       overhead.visible = true
     }
+    this.trackInstances.count = distantIndex
     this.trackInstances.instanceMatrix.needsUpdate = true
+    if (this.detailedTrackInstances) {
+      this.detailedTrackInstances.count = detailedIndex
+      this.detailedTrackInstances.instanceMatrix.needsUpdate = true
+    }
     if (this.trackConnectionInstances) {
       this.trackConnectionInstances.count = plateIndex
       this.trackConnectionInstances.instanceMatrix.needsUpdate = true
@@ -4473,446 +1969,57 @@ export class RunnerEngine {
 
   private createScenery(index: number) {
     const group = new THREE.Group()
-    // Props keep their Stage 7 cadence. Only the city mass changes sides here,
-    // using a balanced-but-asymmetric deterministic sequence from Stage 9.
-    const side = index % 2 === 0 ? -1 : 1
+    const side = index % 2 ? 1 : -1
     const buildingSide = this.cityDepthLayout.segments[index].nearSide
-    const buildingX = buildingSide * (10.5 + (index % 3) * 1.5)
-    const buildingFamily = getBuildingFamilyPreset(getBuildingFamilyId(
-      'near',
-      this.cityDepthLayout.seed,
-      index,
-      0,
-      buildingSide,
-    ))
-    const parts: ColoredGeometryPart[] = []
-    const facadeParts: ColoredGeometryPart[] = []
-    const treeParts: ColoredGeometryPart[] = []
-    const farTreeParts: ColoredGeometryPart[] = []
-    const lowVegetationParts: ColoredGeometryPart[] = []
-    const midVegetationParts: ColoredGeometryPart[] = []
-    appendBuildingModelParts(
-      parts,
-      this.geometryQuality,
-      'near',
-      buildingFamily,
-      index,
-      buildingSide,
-      buildingX,
-      0,
-      true,
-      true,
-      undefined,
-      facadeParts,
-    )
-
-    const fenceColor = WORLD_PALETTE.infrastructure.railing
-    const railingBase = PEDESTRIAN_CORRIDOR.sidewalkSurfaceTop
-    for (const z of [-3.9, 0, 3.9]) {
-      parts.push({
-        geometry: new THREE.BoxGeometry(
-          PROPORTIONS.props.railingPostWidth,
-          PROPORTIONS.props.railingHeight,
-          PROPORTIONS.props.railingPostWidth,
-        ),
-        color: fenceColor,
-        family: 'paintedMetal',
-        position: [side * 8.15, railingBase + PROPORTIONS.props.railingHeight / 2, z],
-      })
-    }
-    for (const heightRatio of [0.36, 0.84]) {
-      parts.push({
-        geometry: new THREE.BoxGeometry(
-          PROPORTIONS.props.railingBarThickness,
-          PROPORTIONS.props.railingBarThickness,
-          7.8,
-        ),
-        color: fenceColor,
-        family: 'paintedMetal',
-        position: [side * 8.15, railingBase + PROPORTIONS.props.railingHeight * heightRatio, 0],
-      })
-    }
-
-    // Stage 17 keeps the main canopy opposite the near building and suppresses
-    // tall planting under bridge spans. The deterministic rhythm prevents both
-    // mirrored planting and unrestricted procedural combinations.
+    const building = getBuildingFamilyId('near', this.cityDepthLayout.seed, index, 0, buildingSide)
     const hasBridge = index % 8 === 5
     const planting = getPlantingLayout(index, buildingSide, hasBridge)
     const hasTree = compositionHasTree(planting.composition)
-    const hasLamp = !hasTree
-    const hasPlanter = index % 3 !== 0
-
-    if (hasTree && planting.treeFamily && planting.treeSize) {
-      const treeGround = PEDESTRIAN_CORRIDOR.sidewalkSurfaceTop
-      appendTreeParts(
-        treeParts,
-        this.vegetationGeometryCache,
-        planting.treeFamily,
-        planting.treeSize,
-        planting.side,
-        treeGround,
-        planting.treeZ,
-      )
-      appendTreeParts(
-        farTreeParts,
-        this.vegetationGeometryCache,
-        planting.treeFamily,
-        planting.treeSize,
-        planting.side,
-        treeGround,
-        planting.treeZ,
-        true,
-      )
-
-      const shrubX = planting.side * READABILITY_PLACEMENT.vegetationShrubLateralOffset
-      appendShrubParts(
-        lowVegetationParts,
-        this.vegetationGeometryCache,
-        planting.shrubFamily,
-        shrubX - planting.side * 0.7,
-        treeGround + PROPORTIONS.vegetation.soilPatchHeight,
-        planting.treeZ + 0.92,
-        planting.composition === 'hero-tree' ? 0.86 : 0.72,
-        planting.flowering,
-      )
-      if (planting.composition === 'hero-tree') {
-        appendShrubParts(
-          lowVegetationParts,
-          this.vegetationGeometryCache,
-          index % 2 ? 'compact' : 'layered',
-          shrubX + planting.side * 0.62,
-          treeGround + PROPORTIONS.vegetation.soilPatchHeight,
-          planting.treeZ - 0.88,
-          0.72,
-        )
-      } else {
-        appendShrubParts(
-          lowVegetationParts,
-          this.vegetationGeometryCache,
-          index % 2 ? 'compact' : 'layered',
-          shrubX + planting.side * 0.56,
-          treeGround + PROPORTIONS.vegetation.soilPatchHeight,
-          planting.treeZ - 0.76,
-          0.58,
-        )
-      }
-      if (planting.flowering) {
-        appendFlowerCluster(
-          lowVegetationParts,
-          this.vegetationGeometryCache,
-          shrubX,
-          treeGround + PROPORTIONS.vegetation.soilPatchHeight,
-          planting.treeZ - 0.9,
-          planting.side,
-        )
-      }
-    } else {
-      const shrubGround = PEDESTRIAN_CORRIDOR.sidewalkSurfaceTop
-      const shrubX = planting.side * (
-        READABILITY_PLACEMENT.vegetationShrubLateralOffset + (hasBridge ? 0.5 : 0)
-      )
-      appendSoilPatch(
-        lowVegetationParts,
-        this.vegetationGeometryCache,
-        shrubX,
-        shrubGround,
-        2.2,
-        planting.composition === 'shrub-group' ? (hasBridge ? 2 : 2.35) : 1.8,
-        1.7,
-      )
-      appendShrubParts(
-        lowVegetationParts,
-        this.vegetationGeometryCache,
-        planting.shrubFamily,
-        shrubX,
-        shrubGround + PROPORTIONS.vegetation.soilPatchHeight,
-        2.2,
-        planting.composition === 'background-greenery' ? 0.78 : 0.96,
-      )
-      if (planting.composition === 'shrub-group') {
-        appendShrubParts(
-          lowVegetationParts,
-          this.vegetationGeometryCache,
-          index % 2 ? 'compact' : 'spreading',
-          shrubX + planting.side * 0.82,
-          shrubGround + PROPORTIONS.vegetation.soilPatchHeight,
-          1.55,
-          0.68,
-          index % 4 === 1,
-        )
-      }
-      // Supporting trees occupy a mid-distance-only band. They reuse the
-      // existing family builder and disappear before entering the decision
-      // foreground, increasing depth without crowding nearby gameplay.
-      if (!hasBridge) {
-        appendTreeParts(
-          midVegetationParts,
-          this.vegetationGeometryCache,
-          index % 2 === 0 ? 'ornamental' : 'upright',
-          'short',
-          planting.side,
-          shrubGround,
-          -2.45,
-        )
-        appendShrubParts(
-          midVegetationParts,
-          this.vegetationGeometryCache,
-          index % 2 === 0 ? 'compact' : 'layered',
-          shrubX - planting.side * 0.62,
-          shrubGround + PROPORTIONS.vegetation.soilPatchHeight,
-          -1.58,
-          0.62,
-        )
-        appendShrubParts(
-          midVegetationParts,
-          this.vegetationGeometryCache,
-          index % 2 === 0 ? 'layered' : 'spreading',
-          shrubX + planting.side * 0.66,
-          shrubGround + PROPORTIONS.vegetation.soilPatchHeight,
-          -2.72,
-          0.54,
-        )
-      }
-    }
-
-    if (hasPlanter) {
-      const planterGround = PEDESTRIAN_CORRIDOR.platformSurfaceTop
-      parts.push(
-        {
-          geometry: this.geometryQuality.box(
-            1.2,
-            PROPORTIONS.props.planterHeight,
-            1.2,
-            'concretePlatform',
-          ),
-          color: index % 2 ? WORLD_PALETTE.props.planterCool : WORLD_PALETTE.props.planterWarm,
-          family: 'rawConcrete',
-          position: [
-            side * READABILITY_PLACEMENT.planterLateralOffset,
-            planterGround + PROPORTIONS.props.planterHeight / 2,
-            2.7,
-          ],
-        },
-      )
-      appendShrubParts(
-        lowVegetationParts,
-        this.vegetationGeometryCache,
-        index % 2 ? 'compact' : 'layered',
-        side * READABILITY_PLACEMENT.planterLateralOffset,
-        planterGround + PROPORTIONS.props.planterHeight,
-        2.7,
-        0.72,
-        index % 9 === 1,
-      )
-    }
-
-    if (hasLamp) {
-      const lampGround = PEDESTRIAN_CORRIDOR.platformSurfaceTop
-      parts.push(
-        {
-          geometry: new THREE.CylinderGeometry(
-            PROPORTIONS.props.lampPostRadiusTop,
-            PROPORTIONS.props.lampPostRadiusBottom,
-            PROPORTIONS.props.lampHeight,
-            7,
-          ),
-          color: WORLD_PALETTE.props.lamp,
-          family: 'paintedMetal',
-          position: [
-            side * READABILITY_PLACEMENT.lampPostLateralOffset,
-            lampGround + PROPORTIONS.props.lampHeight / 2,
-            -3.4,
-          ],
-        },
-        {
-          geometry: new THREE.BoxGeometry(1.1, 0.12, 0.12),
-          color: WORLD_PALETTE.props.lamp,
-          family: 'paintedMetal',
-          position: [
-            side * READABILITY_PLACEMENT.lampArmLateralOffset,
-            lampGround + PROPORTIONS.props.lampHeight - 0.06,
-            -3.4,
-          ],
-        },
-        {
-          geometry: new THREE.SphereGeometry(0.24, 8, 6),
-          color: WORLD_PALETTE.props.lampGlobe,
-          family: 'emissiveAccent',
-          position: [
-            side * READABILITY_PLACEMENT.lampGlobeLateralOffset,
-            lampGround + PROPORTIONS.props.lampHeight - 0.28,
-            -3.4,
-          ],
-        },
-        {
-          geometry: new THREE.BoxGeometry(0.08, 1.55, 1.02),
-          color: index % 2 ? WORLD_PALETTE.props.bannerIndigo : WORLD_PALETTE.props.bannerTerracotta,
-          family: 'fabric',
-          position: [
-            side * READABILITY_PLACEMENT.lampBannerLateralOffset,
-            lampGround + PROPORTIONS.props.lampHeight - 1.32,
-            -3.38,
-          ],
-        },
-      )
-    }
-
-    const bridgeParts: ColoredGeometryPart[] = []
-    if (hasBridge) {
-      const bridgeColor = index % 16 === 5
-        ? WORLD_PALETTE.infrastructure.bridgeCool
-        : WORLD_PALETTE.infrastructure.bridgeWarm
-      const bridgeDeckBottom = BRIDGE_DECK_HEIGHT - 0.76 / 2
-      const bridgeDeckY = bridgeDeckBottom + PROPORTIONS.bridge.deckThickness / 2
-      const bridgeBottom = PEDESTRIAN_CORRIDOR.platformSlabBottom
-      const bridgeTop = bridgeDeckBottom + PROPORTIONS.bridge.deckThickness
-      const bridgeColumnHeight = bridgeTop - bridgeBottom
-      for (const bridgeSide of [-1, 1]) {
-        bridgeParts.push({
-          geometry: this.geometryQuality.prism(
-            PROPORTIONS.bridge.columnWidth,
-            bridgeColumnHeight,
-            PROPORTIONS.bridge.columnDepth,
-            'y',
-            'largeArchitectural',
-          ),
-          color: bridgeColor,
-          family: 'rawConcrete',
-          position: [bridgeSide * 7.9, bridgeBottom + bridgeColumnHeight / 2, 0],
-        })
-      }
-      bridgeParts.push(
-        {
-          geometry: this.geometryQuality.prism(
-            16.4,
-            PROPORTIONS.bridge.deckThickness,
-            PROPORTIONS.bridge.deckDepth,
-            'x',
-            'largeArchitectural',
-          ),
-          color: bridgeColor,
-          family: 'rawConcrete',
-          position: [0, bridgeDeckY, 0],
-        },
-        {
-          geometry: new THREE.BoxGeometry(5.5, 0.62, 0.14),
-          color: WORLD_PALETTE.infrastructure.signFace,
-          family: 'hardPlastic',
-          position: [0, bridgeDeckY, PROPORTIONS.bridge.deckDepth / 2 + 0.07],
-        },
-      )
-      for (const x of [-1.5, 0, 1.5]) {
-        bridgeParts.push({
-          geometry: new THREE.ShapeGeometry(createBoltShape(0.24)),
-          color: x === 0
-            ? WORLD_PALETTE.infrastructure.secondary
-            : WORLD_PALETTE.infrastructure.primary,
-          family: 'paintedComposite',
-          position: [x, bridgeDeckY, PROPORTIONS.bridge.deckDepth / 2 + 0.15],
-        })
-      }
-    }
-
-    const visual = new THREE.Mesh(mergeColoredParts(parts), this.cityMaterial)
-    visual.name = `stage-12-near-scenery-${index}`
+    const ground = PEDESTRIAN_CORRIDOR.sidewalkSurfaceTop
     const initialZ = -index * SCENERY_SPACING
-    visual.castShadow = initialZ > LIGHTING_SHADOWS.sceneryCasterNearZ &&
-      initialZ < LIGHTING_SHADOWS.sceneryCasterFarZ
-    visual.receiveShadow = true
-    group.add(visual)
-    if (facadeParts.length > 0) {
-      const facadeVisual = new THREE.Mesh(mergeColoredParts(facadeParts), this.cityMaterial)
-      facadeVisual.name = `stage-20-building-facade-${index}`
-      facadeVisual.castShadow = false
-      facadeVisual.receiveShadow = true
-      group.add(facadeVisual)
-    }
-    if (treeParts.length > 0) {
-      const treeVisual = new THREE.Mesh(mergeColoredParts(treeParts), this.cityMaterial)
-      treeVisual.name = `stage-17-tree-full-${index}`
-      treeVisual.visible = initialZ >= READABILITY_PLACEMENT.vegetationFullDetailNearZ &&
-        initialZ < READABILITY_PLACEMENT.vegetationTreeVisibleFarZ
-      treeVisual.castShadow = treeVisual.visible &&
-        initialZ > LIGHTING_SHADOWS.sceneryCasterNearZ &&
-        initialZ < LIGHTING_SHADOWS.sceneryCasterFarZ
-      treeVisual.receiveShadow = true
-      group.add(treeVisual)
+    const placements: TransitPlacement[] = [
+      { asset: 'railing', position: [side * 8.15, ground, 0] },
+      { asset: 'bench', position: [-side * 8.8, ground, 3.13], yaw: side * Math.PI / 2 },
+      { asset: 'utility', position: [side * 9.3, ground, -3.2], yaw: side * Math.PI / 2 },
+    ]
+    if (!hasTree) placements.push({ asset: 'lamp-post', position: [-buildingSide * 8.55, ground, -2.72] })
+    if (index % 3) placements.push({ asset: 'planter', position: [side * 7.24, PEDESTRIAN_CORRIDOR.platformSurfaceTop, -2.8] })
 
-      const farTreeVisual = new THREE.Mesh(mergeColoredParts(farTreeParts), this.cityMaterial)
-      farTreeVisual.name = `stage-17-tree-far-${index}`
-      farTreeVisual.visible = initialZ < READABILITY_PLACEMENT.vegetationFullDetailNearZ
-      farTreeVisual.castShadow = false
-      farTreeVisual.receiveShadow = false
-      group.add(farTreeVisual)
+    const add = (name: string, models: TransitPlacement[], visible = true, castShadow = false) => {
+      const mesh = new THREE.Mesh(this.models.compose(models), this.cityMaterial)
+      mesh.name = name
+      mesh.receiveShadow = true
+      mesh.castShadow = castShadow
+      mesh.visible = visible
+      group.add(mesh)
     }
-    if (lowVegetationParts.length > 0) {
-      const lowVegetationVisual = new THREE.Mesh(
-        mergeColoredParts(lowVegetationParts),
-        this.cityMaterial,
-      )
-      lowVegetationVisual.name = `stage-17-low-vegetation-${index}`
-      lowVegetationVisual.visible = initialZ >= READABILITY_PLACEMENT.vegetationLowDetailNearZ &&
-        initialZ < READABILITY_PLACEMENT.vegetationForegroundCullZ
-      lowVegetationVisual.castShadow = false
-      lowVegetationVisual.receiveShadow = true
-      group.add(lowVegetationVisual)
+    const casts = initialZ > LIGHTING_SHADOWS.sceneryCasterNearZ && initialZ < LIGHTING_SHADOWS.sceneryCasterFarZ
+    const buildingPosition: [number, number, number] = [buildingSide * (12.8 + (index % 3) * 1.05), ground, 0]
+    add(`stage-12-near-scenery-${index}`, placements, initialZ > -72, casts)
+    add('station-building-detail', [{ asset: `building-near-${building}`, position: buildingPosition }], initialZ > -63, casts)
+    add('station-building-shell', [{ asset: `building-near-shell-${building}`, position: buildingPosition }], initialZ <= -63)
+    const treeNear = initialZ >= READABILITY_PLACEMENT.vegetationFullDetailNearZ
+    if (hasTree) {
+      const position: [number, number, number] = [planting.side * 9.2, ground, planting.treeZ]
+      add(`stage-17-tree-full-${index}`, [{ asset: `tree-${index % 3}-near`, position }], treeNear, casts)
+      add(`stage-17-tree-far-${index}`, [{ asset: `tree-${index % 3}-far`, position }], !treeNear)
     }
-    if (midVegetationParts.length > 0) {
-      const midVegetationVisual = new THREE.Mesh(
-        mergeColoredParts(midVegetationParts),
-        this.cityMaterial,
-      )
-      midVegetationVisual.name = `stage-17-mid-support-${index}`
-      midVegetationVisual.visible = initialZ >= READABILITY_PLACEMENT.vegetationMidSupportFarZ &&
-        initialZ <= READABILITY_PLACEMENT.vegetationMidSupportNearZ
-      midVegetationVisual.castShadow = false
-      midVegetationVisual.receiveShadow = true
-      group.add(midVegetationVisual)
-    }
-    if (bridgeParts.length > 0) {
-      const bridgeVisual = new THREE.Mesh(mergeColoredParts(bridgeParts), this.cityMaterial)
-      bridgeVisual.name = 'stage-12-readability-bridge'
-      bridgeVisual.visible = initialZ < READABILITY_PLACEMENT.bridgeForegroundCullZ
-      bridgeVisual.castShadow = visual.castShadow
-      bridgeVisual.receiveShadow = true
-      group.add(bridgeVisual)
-    }
-    group.position.set(0, 0, initialZ)
+    add(`stage-17-low-vegetation-${index}`, [
+      { asset: `shrub-${index % 3}`, position: [planting.side * 9.31, ground, -3.96] },
+      { asset: `shrub-${(index + 2) % 3}`, position: [planting.side * 9.54, ground, -2.86], scale: [.72, .8, .86] },
+    ], initialZ < READABILITY_PLACEMENT.vegetationForegroundCullZ)
+    if (hasBridge) add('stage-12-readability-bridge', [{ asset: 'bridge' }], true, casts)
+    group.position.z = initialZ
     this.scenery.push(group)
     this.scene.add(group)
   }
 
-  private getSurfaceMaterial(color: number, familyId: MaterialFamilyId) {
-    const cacheKey = `${familyId}:${color.toString(16)}`
-    let surface = this.surfaceMaterialCache.get(cacheKey)
-    if (!surface) {
-      const family = getMaterialFamily(familyId)
-      surface = new THREE.MeshStandardMaterial({
-        color,
-        roughness: family.roughness,
-        metalness: family.metalness,
-        envMapIntensity: 0.82 * family.environmentResponse,
-      })
-      surface.name = `stage-11-${familyId}-${color.toString(16)}`
-      this.surfaceMaterialCache.set(cacheKey, surface)
-    }
-    return surface
-  }
-
-  private createSurfaceMesh(
-    geometry: THREE.BufferGeometry,
-    color: number,
-    familyId: MaterialFamilyId,
-  ) {
-    const item = new THREE.Mesh(geometry, this.getSurfaceMaterial(color, familyId))
-    item.castShadow = false
-    item.receiveShadow = false
-    return item
-  }
-
   private createPlayer() {
     const shadow = new THREE.Mesh(
-      new THREE.CircleGeometry(PROPORTIONS.player.shadowRadius, 24),
+      this.models.compose([{
+        asset: 'contact-shadow',
+        scale: [PROPORTIONS.player.shadowRadius, 1, PROPORTIONS.player.shadowRadius],
+      }]),
       new THREE.MeshBasicMaterial({
         color: WORLD_PALETTE.effects.contactShadow,
         transparent: true,
@@ -4923,7 +2030,6 @@ export class RunnerEngine {
         polygonOffsetUnits: -1,
       }),
     )
-    shadow.rotation.x = -Math.PI / 2
     shadow.position.set(0, 0.035, PLAYER_Z - 0.14)
     shadow.renderOrder = 1
     this.playerShadow = shadow
@@ -4931,232 +2037,40 @@ export class RunnerEngine {
 
     this.player.name = 'player-gameplay-root'
     this.playerVisual.name = 'player-visual-avatar-root'
-    const pelvis = new THREE.Group()
-    pelvis.name = 'player-pelvis'
-    pelvis.position.y = 1.72
+    const pivot = (
+      parent: THREE.Group, asset: string, x: number, y: number, z = 0,
+    ) => {
+      const joint = new THREE.Group()
+      joint.position.set(x, y, z)
+      const mesh = new THREE.Mesh(this.models.compose([{ asset: `avatar-${asset}` }]), this.cityMaterial)
+      mesh.name = `avatar-${asset}`
+      mesh.receiveShadow = true
+      mesh.castShadow = true
+      joint.add(mesh)
+      parent.add(joint)
+      return joint
+    }
+    const pelvis = pivot(this.playerVisual, 'pelvis', 0, 1.72)
+    const torso = pivot(pelvis, 'torso', 0, 0.18)
     this.playerParts.pelvis = pelvis
-    this.playerVisual.add(pelvis)
-
-    const pelvisMass = this.createSurfaceMesh(
-      new THREE.CapsuleGeometry(0.42, 0.25, 4, 8),
-      WORLD_PALETTE.player.darkNeutral,
-      'fabric',
-    )
-    pelvisMass.name = 'player-pelvis-mass'
-    pelvisMass.scale.set(1.12, 0.72, 0.78)
-    pelvisMass.position.y = 0.03
-    pelvis.add(pelvisMass)
-    const waistband = this.createSurfaceMesh(
-      new THREE.BoxGeometry(0.94, 0.16, 0.56),
-      WORLD_PALETTE.player.coolTrim,
-      'fabric',
-    )
-    waistband.name = 'player-waistband'
-    waistband.position.y = 0.27
-    pelvis.add(waistband)
-
-    const torso = new THREE.Group()
-    torso.name = 'player-chest-pivot'
-    torso.position.y = 0.18
     this.playerParts.torso = torso
-    pelvis.add(torso)
-    const vest = this.createSurfaceMesh(
-      createTaperedPrismGeometry(0.9, 1.34, 1.34, 0.62),
-      WORLD_PALETTE.player.primaryWarm,
-      'fabric',
-    )
-    vest.name = 'player-orange-vest'
-    vest.position.y = 0.08
-    torso.add(vest)
-    const lowerShirt = this.createSurfaceMesh(
-      createTaperedPrismGeometry(0.92, 1.02, 0.34, 0.56),
-      WORLD_PALETTE.player.lightNeutral,
-      'fabric',
-    )
-    lowerShirt.name = 'player-light-shirt-layer'
-    lowerShirt.position.y = -0.04
-    torso.add(lowerShirt)
-
-    const hood = this.createSurfaceMesh(
-      new THREE.TorusGeometry(0.39, 0.115, 7, 14),
-      WORLD_PALETTE.player.lightNeutral,
-      'fabric',
-    )
-    hood.name = 'player-hood-collar'
-    hood.position.set(0, 1.35, 0.06)
-    hood.scale.x = 1.14
-    torso.add(hood)
-    const hoodBack = this.createSurfaceMesh(
-      new THREE.CapsuleGeometry(0.28, 0.25, 4, 8),
-      WORLD_PALETTE.player.lightNeutral,
-      'fabric',
-    )
-    hoodBack.name = 'player-hood-back'
-    hoodBack.position.set(0, 1.2, 0.28)
-    hoodBack.scale.set(1.18, 0.62, 0.56)
-    torso.add(hoodBack)
-
-    const backMark = new THREE.Mesh(
-      new THREE.ShapeGeometry(createBoltShape(0.36)),
-      this.getSurfaceMaterial(WORLD_PALETTE.player.coolTrim, 'hardPlastic'),
-    )
-    backMark.name = 'player-back-identity-mark'
-    backMark.position.set(0, 0.69, 0.326)
-    torso.add(backMark)
-
-    const head = new THREE.Group()
-    head.name = 'player-head-pivot'
-    head.position.y = 1.53
-    this.playerParts.head = head
-    torso.add(head)
-    const neck = this.createSurfaceMesh(
-      new THREE.CylinderGeometry(0.18, 0.2, 0.25, 10),
-      WORLD_PALETTE.player.skin,
-      'skin',
-    )
-    neck.name = 'player-neck'
-    neck.position.y = -0.04
-    head.add(neck)
-    const face = this.createSurfaceMesh(
-      new THREE.SphereGeometry(0.49, 14, 10),
-      WORLD_PALETTE.player.skin,
-      'skin',
-    )
-    face.name = 'player-head'
-    face.position.y = 0.43
-    face.scale.set(0.94, 1.04, 0.92)
-    head.add(face)
-    const nose = this.createSurfaceMesh(
-      new THREE.ConeGeometry(0.09, 0.2, 8),
-      WORLD_PALETTE.player.skin,
-      'skin',
-    )
-    nose.name = 'player-nose-cue'
-    nose.rotation.x = -Math.PI / 2
-    nose.position.set(0, 0.4, -0.48)
-    head.add(nose)
+    this.playerParts.head = pivot(torso, 'head', 0, 1.53)
     for (const side of [-1, 1] as const) {
-      const ear = this.createSurfaceMesh(
-        new THREE.SphereGeometry(0.105, 8, 6),
-        WORLD_PALETTE.player.skin,
-        'skin',
-      )
-      ear.name = `player-${side < 0 ? 'left' : 'right'}-ear`
-      ear.position.set(side * 0.47, 0.43, 0)
-      head.add(ear)
-    }
-
-    const hairGeometry = new THREE.IcosahedronGeometry(0.5, 1)
-    const hairCrown = this.createSurfaceMesh(hairGeometry, WORLD_PALETTE.player.darkNeutral, 'hair')
-    hairCrown.name = 'player-hair-crown'
-    hairCrown.position.set(0, 0.7, 0.03)
-    hairCrown.scale.set(1.06, 0.72, 0.98)
-    head.add(hairCrown)
-    const hairSpikeGeometry = new THREE.ConeGeometry(0.23, 0.62, 6)
-    const hairSpikes = [
-      [-0.31, 0.94, 0.02, -0.42],
-      [0.02, 1.02, 0.04, -0.08],
-      [0.32, 0.91, 0.08, 0.4],
-      [0, 0.72, 0.43, Math.PI],
-    ] as const
-    for (const [x, y, z, rotationZ] of hairSpikes) {
-      const spike = this.createSurfaceMesh(hairSpikeGeometry, WORLD_PALETTE.player.darkNeutral, 'hair')
-      spike.name = 'player-hair-spike'
-      spike.position.set(x, y, z)
-      spike.rotation.z = rotationZ
-      spike.scale.set(1, z > 0.4 ? 0.82 : 1, 0.86)
-      head.add(spike)
-    }
-
-    const upperArmGeometry = new THREE.CapsuleGeometry(0.18, 0.38, 4, 8)
-    const lowerArmGeometry = new THREE.CapsuleGeometry(0.15, 0.34, 4, 8)
-    const handGeometry = new THREE.SphereGeometry(0.19, 9, 7)
-    for (const side of [-1, 1] as const) {
-      const sideName = side < 0 ? 'left' : 'right'
-      const shoulder = new THREE.Group()
-      shoulder.name = `player-${sideName}-shoulder`
-      shoulder.position.set(side * 0.72, 1.15, 0)
+      const shoulder = pivot(torso, 'shoulder', side * 0.72, 1.15)
       shoulder.rotation.z = side * -0.12
-      const sleeve = this.createSurfaceMesh(
-        new THREE.CapsuleGeometry(0.235, 0.2, 4, 8),
-        WORLD_PALETTE.player.primaryWarm,
-        'fabric',
-      )
-      sleeve.name = `player-${sideName}-sleeve`
-      sleeve.position.y = -0.18
-      const upperArm = this.createSurfaceMesh(upperArmGeometry, WORLD_PALETTE.player.skin, 'skin')
-      upperArm.name = `player-${sideName}-upper-arm`
-      upperArm.position.y = -0.4
-      const elbow = new THREE.Group()
-      elbow.name = `player-${sideName}-elbow`
-      elbow.position.y = -0.76
-      const armBand = this.createSurfaceMesh(
-        new THREE.CylinderGeometry(0.175, 0.175, 0.13, 9),
-        WORLD_PALETTE.player.coolTrim,
-        'fabric',
-      )
-      armBand.name = `player-${sideName}-arm-band`
-      armBand.position.y = -0.1
-      const lowerArm = this.createSurfaceMesh(lowerArmGeometry, WORLD_PALETTE.player.skin, 'skin')
-      lowerArm.name = `player-${sideName}-lower-arm`
-      lowerArm.position.y = -0.35
-      const hand = this.createSurfaceMesh(handGeometry, WORLD_PALETTE.player.skin, 'skin')
-      hand.name = `player-${sideName}-hand`
-      hand.position.y = -0.72
-      elbow.add(armBand, lowerArm, hand)
-      shoulder.add(sleeve, upperArm, elbow)
-      torso.add(shoulder)
+      const elbow = pivot(shoulder, 'elbow', 0, -0.76)
+      const hip = pivot(pelvis, 'hip', side * 0.31, 0)
+      const knee = pivot(hip, 'knee', 0, -0.8)
+      const ankle = pivot(knee, 'ankle', 0, -0.72)
       if (side < 0) {
         this.playerParts.leftShoulder = shoulder
         this.playerParts.leftElbow = elbow
-      } else {
-        this.playerParts.rightShoulder = shoulder
-        this.playerParts.rightElbow = elbow
-      }
-    }
-
-    const upperLegGeometry = new THREE.CapsuleGeometry(0.205, 0.42, 4, 8)
-    const lowerLegGeometry = new THREE.CapsuleGeometry(0.17, 0.38, 4, 8)
-    const shoeGeometry = new THREE.BoxGeometry(0.52, 0.27, 0.82)
-    const soleGeometry = new THREE.BoxGeometry(0.55, 0.09, 0.86)
-    for (const side of [-1, 1] as const) {
-      const sideName = side < 0 ? 'left' : 'right'
-      const hip = new THREE.Group()
-      hip.name = `player-${sideName}-hip`
-      hip.position.x = side * 0.31
-      const upperLeg = this.createSurfaceMesh(upperLegGeometry, WORLD_PALETTE.player.darkNeutral, 'fabric')
-      upperLeg.name = `player-${sideName}-thigh`
-      upperLeg.position.y = -0.4
-      const knee = new THREE.Group()
-      knee.name = `player-${sideName}-knee`
-      knee.position.y = -0.8
-      const kneeCap = this.createSurfaceMesh(
-        new THREE.SphereGeometry(0.205, 9, 7),
-        WORLD_PALETTE.player.darkNeutral,
-        'fabric',
-      )
-      kneeCap.name = `player-${sideName}-knee-cap`
-      const lowerLeg = this.createSurfaceMesh(lowerLegGeometry, WORLD_PALETTE.player.darkNeutral, 'fabric')
-      lowerLeg.name = `player-${sideName}-lower-leg`
-      lowerLeg.position.y = -0.36
-      const ankle = new THREE.Group()
-      ankle.name = `player-${sideName}-ankle`
-      ankle.position.y = -0.72
-      const shoe = this.createSurfaceMesh(shoeGeometry, WORLD_PALETTE.player.coolTrim, 'rubber')
-      shoe.name = `player-${sideName}-shoe`
-      shoe.position.set(0, -0.11, -0.17)
-      const sole = this.createSurfaceMesh(soleGeometry, WORLD_PALETTE.player.lightNeutral, 'rubber')
-      sole.name = `player-${sideName}-shoe-sole`
-      sole.position.set(0, -0.245, -0.18)
-      ankle.add(shoe, sole)
-      knee.add(kneeCap, lowerLeg, ankle)
-      hip.add(upperLeg, knee)
-      pelvis.add(hip)
-      if (side < 0) {
         this.playerParts.leftHip = hip
         this.playerParts.leftKnee = knee
         this.playerParts.leftAnkle = ankle
       } else {
+        this.playerParts.rightShoulder = shoulder
+        this.playerParts.rightElbow = elbow
         this.playerParts.rightHip = hip
         this.playerParts.rightKnee = knee
         this.playerParts.rightAnkle = ankle
@@ -5167,17 +2081,6 @@ export class RunnerEngine {
     this.playerVisual.position.y = PLAYER_CHARACTER.visualFootOffset
     this.player.add(this.playerVisual)
     this.player.position.set(0, 0, PLAYER_Z)
-    this.player.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return
-      object.frustumCulled = false
-      const majorMass = object.name === 'player-pelvis-mass' ||
-        object.name === 'player-orange-vest' || object.name === 'player-head' ||
-        object.name === 'player-hair-crown' || object.name.includes('upper-arm') ||
-        object.name.includes('lower-arm') || object.name.includes('thigh') ||
-        object.name.includes('lower-leg') || object.name.endsWith('-shoe')
-      object.castShadow = majorMass
-      object.receiveShadow = object.material instanceof THREE.MeshStandardMaterial
-    })
     this.scene.add(this.player)
   }
 
@@ -5209,182 +2112,13 @@ export class RunnerEngine {
     }
   }
 
-  private loadJumpBarrierAsset() {
-    const assetUrl = `${import.meta.env.BASE_URL}assets/motion-rush-lower-barrier.glb`
-    new GLTFLoader().load(
-      assetUrl,
-      ({ scene }) => {
-        if (this.destroyed) return
-        scene.name = 'motion-rush-lower-barrier-template'
-        scene.updateMatrixWorld(true)
-
-        const sourceBounds = new THREE.Box3().setFromObject(scene)
-        const sourceSize = sourceBounds.getSize(new THREE.Vector3())
-        if (sourceSize.x <= 0 || sourceSize.y <= 0 || sourceSize.z <= 0) {
-          console.warn('[Motion Rush] Low-barrier GLB has invalid bounds; keeping procedural fallback.')
-          return
-        }
-
-        const family = getHazardVisualFamily('jump')
-        const targetSize = new THREE.Vector3(
-          family.support.centerX * 2 + family.support.footWidth,
-          family.panel.centerY + family.panel.height / 2,
-          family.support.footDepth,
-        )
-        scene.scale.set(
-          targetSize.x / sourceSize.x,
-          targetSize.y / sourceSize.y,
-          targetSize.z / sourceSize.z,
-        )
-        scene.updateMatrixWorld(true)
-
-        const scaledBounds = new THREE.Box3().setFromObject(scene)
-        const scaledCenter = scaledBounds.getCenter(new THREE.Vector3())
-        scene.position.set(-scaledCenter.x, -scaledBounds.min.y, -scaledCenter.z)
-        scene.updateMatrixWorld(true)
-        const overheadBarrierTones: Record<string, number> = {
-          MotionRush_gray: WORLD_PALETTE.gameplay.hazardDark,
-          MotionRush_red: WORLD_PALETTE.gameplay.hazard,
-          MotionRush_cream: WORLD_PALETTE.gameplay.hazardLight,
-          MotionRush_blue: WORLD_PALETTE.gameplay.warningLight,
-        }
-        scene.traverse((object) => {
-          if (!(object instanceof THREE.Mesh)) return
-          const material = object.material
-          if (material instanceof THREE.MeshStandardMaterial) {
-            const tone = overheadBarrierTones[material.name]
-            if (tone !== undefined) material.color.setHex(tone)
-          }
-          object.castShadow = true
-          object.receiveShadow = true
-          object.frustumCulled = true
-        })
-
-        this.jumpBarrierTemplate = scene
-        for (const hazard of this.hazards) this.attachJumpBarrierAsset(hazard)
-      },
-      undefined,
-      (error) => {
-        console.warn('[Motion Rush] Low-barrier GLB failed to load; keeping procedural fallback.', error)
-      },
-    )
-  }
-
-  private attachJumpBarrierAsset(hazard: Hazard) {
-    if (!this.jumpBarrierTemplate || hazard.assetVisual) return
-    const assetVisual = this.jumpBarrierTemplate.clone(true)
-    assetVisual.name = 'motion-rush-lower-barrier'
-    assetVisual.visible = hazard.kind === 'jump'
-    hazard.assetVisual = assetVisual
-    hazard.group.add(assetVisual)
-    if (hazard.kind === 'jump') hazard.visual.visible = false
-  }
-
   private getHazardGeometry(kind: HazardKind, variant: number) {
     if (kind === 'block') return this.getTrainModuleGeometry(variant, 'front', false)
-    const cacheKey = kind
-    const cached = this.hazardGeometryCache.get(cacheKey)
-    if (cached) return cached
-    const family = getHazardVisualFamily(kind as StaticHazardKind)
-    const panel = family.panel
-    const support = family.support
-    const faceWidth = panel.width - panel.faceInset * 2
-    const faceHeight = panel.height - panel.faceInset * 2
-    const panelFrontZ = panel.depth / 2 + 0.026
-    const parts: ColoredGeometryPart[] = []
-    // Thick dark backing and inset warning face form the shared family core.
-    parts.push(
-      {
-        geometry: this.geometryQuality.box(panel.width, panel.height, panel.depth, 'plasticComposite'),
-        color: WORLD_PALETTE.gameplay.hazardDark,
-        family: 'darkCoatedMetal',
-        position: [0, panel.centerY, 0],
-      },
-      {
-        geometry: this.geometryQuality.box(faceWidth, faceHeight, 0.05, 'plasticComposite'),
-        color: WORLD_PALETTE.gameplay.hazardLight,
-        family: 'paintedComposite',
-        position: [0, panel.centerY, panelFrontZ],
-      },
-    )
-    for (const shape of createWarningStripeShapes(faceWidth, faceHeight, family.stripeCount)) {
-      parts.push({
-        geometry: new THREE.ShapeGeometry(shape),
-        color: WORLD_PALETTE.gameplay.hazard,
-        family: 'paintedComposite',
-        position: [0, panel.centerY, panelFrontZ + 0.027],
-      })
+    let geometry = this.hazardGeometryCache.get(kind)
+    if (!geometry) {
+      geometry = this.models.compose([{ asset: `barrier-${kind}` }])
+      this.hazardGeometryCache.set(kind, geometry)
     }
-
-    const postTop = panel.centerY - panel.height / 2 + 0.08
-    const postBottom = support.footBottomY + support.footHeight
-    const postHeight = postTop - postBottom
-    for (const x of [-support.centerX, support.centerX]) {
-      parts.push(
-        {
-          geometry: this.geometryQuality.prism(
-            support.postWidth,
-            postHeight,
-            support.postDepth,
-            'y',
-            'thinMechanical',
-          ),
-          color: WORLD_PALETTE.gameplay.hazardDark,
-          family: 'darkCoatedMetal',
-          position: [x, postBottom + postHeight / 2, -0.08],
-        },
-        {
-          geometry: this.geometryQuality.prism(
-            support.footWidth,
-            support.footHeight,
-            support.footDepth,
-            'z',
-            'thinMechanical',
-          ),
-          color: WORLD_PALETTE.gameplay.hazardDark,
-          family: 'rubber',
-          position: [x, support.footBottomY + support.footHeight / 2, -0.03],
-        },
-      )
-    }
-
-    // One rear cross-member makes the assembly credible from behind without
-    // competing with the warning face at approach distance.
-    parts.push({
-      geometry: this.geometryQuality.prism(
-        panel.width - 0.34,
-        kind === 'jump' ? 0.16 : 0.18,
-        0.16,
-        'x',
-        'thinMechanical',
-      ),
-      color: WORLD_PALETTE.infrastructure.primary,
-      family: 'paintedMetal',
-      position: [0, kind === 'jump' ? 0.5 : family.openingHeight + 0.08, -panel.depth / 2 - 0.08],
-    })
-
-    // Two restrained round reflectors strengthen the silhouette. Their low
-    // tessellation remains part of the single cached merged hazard mesh.
-    for (const x of [-panel.width * 0.36, panel.width * 0.36]) {
-      parts.push(
-        {
-          geometry: new THREE.CylinderGeometry(0.15, 0.15, 0.1, 10),
-          color: WORLD_PALETTE.gameplay.hazardDark,
-          family: 'rubber',
-          position: [x, panel.centerY, panelFrontZ + 0.08],
-          rotation: [Math.PI / 2, 0, 0],
-        },
-        {
-          geometry: new THREE.CylinderGeometry(0.095, 0.095, 0.11, 10),
-          color: WORLD_PALETTE.gameplay.warningLight,
-          family: 'paintedComposite',
-          position: [x, panel.centerY, panelFrontZ + 0.14],
-          rotation: [Math.PI / 2, 0, 0],
-        },
-      )
-    }
-    const geometry = mergeColoredParts(parts)
-    this.hazardGeometryCache.set(cacheKey, geometry)
     return geometry
   }
 
@@ -5804,10 +2538,8 @@ export class RunnerEngine {
     hazard.hit = false
     hazard.group.position.set(LANES[lane], 0, z)
     hazard.group.rotation.y = 0
-    const usesJumpBarrierAsset = kind === 'jump' && Boolean(hazard.assetVisual)
-    hazard.visual.visible = kind !== 'block' && !usesJumpBarrierAsset
+    hazard.visual.visible = kind !== 'block'
     hazard.visual.rotation.y = 0
-    if (hazard.assetVisual) hazard.assetVisual.visible = usesJumpBarrierAsset
     hazard.train.group.visible = kind === 'block'
     this.lastHazardLane = lane
     this.lastHazardKind = kind
@@ -6142,7 +2874,6 @@ export class RunnerEngine {
       programs: this.renderer.info.programs?.length ?? 0,
       materialSystem: {
         liveMaterialInstances: materialList.length,
-        cachedSurfaceMaterials: this.surfaceMaterialCache.size,
         standardMaterials: materialList.filter((item) => (
           item instanceof THREE.MeshStandardMaterial &&
           !(item instanceof THREE.MeshPhysicalMaterial)
@@ -6168,20 +2899,16 @@ export class RunnerEngine {
           shading: family.shading,
         })),
         environment: {
-          name: this.environmentTexture.name,
-          width: ENVIRONMENT_WIDTH,
-          height: ENVIRONMENT_HEIGHT,
-          colorSpace: this.environmentTexture.colorSpace,
+          name: this.models.reflection.name,
+          width: this.models.reflection.image.width,
+          height: this.models.reflection.image.height,
+          colorSpace: this.models.reflection.colorSpace,
           mapping: 'EquirectangularReflectionMapping',
           visibleAsBackground: false,
         },
       },
       geometrySystem: {
         edgeStandards: Object.values(EDGE_STANDARDS),
-        templates: this.geometryQuality.getStats(),
-        trackTemplates: this.trackGeometryCache.getStats(),
-        trainComponentTemplates: this.trainComponentGeometryCache.getStats(),
-        vegetationTemplates: this.vegetationGeometryCache.getStats(),
         liveUniqueGeometries: geometryList.length,
         uniqueGeometryVertices,
         uniqueGeometryTriangles,
@@ -6194,7 +2921,7 @@ export class RunnerEngine {
         invalidNormalVertices,
         renderedTrianglesByFamily,
         mergedWorldMeshesMissingMaterialResponse: worldMeshesMissingResponse,
-        runtimeGeometryCreation: 'startup-only; recycled objects reuse merged cached geometry',
+        runtimeGeometryCreation: 'Blender GLB, indexed and batched at startup',
         colliderPolicy: 'train proxies remain independent; Stage 21 static depth follows the visible support footprint',
       },
       hazardSystem: {
@@ -6556,12 +3283,16 @@ export class RunnerEngine {
       for (const child of item.children) {
         if (!(child instanceof THREE.Mesh)) continue
         if (child.name.startsWith('stage-12-near-scenery')) {
+          child.visible = item.visible && item.position.z > -72
           child.castShadow = item.visible &&
             item.position.z > LIGHTING_SHADOWS.sceneryCasterNearZ &&
             item.position.z < LIGHTING_SHADOWS.sceneryCasterFarZ
-        } else if (child.name.startsWith('stage-20-building-facade')) {
-          child.visible = item.visible
-          child.castShadow = false
+        } else if (child.name === 'station-building-detail') {
+          child.visible = item.visible && item.position.z > -63
+          child.castShadow = child.visible && item.position.z > LIGHTING_SHADOWS.sceneryCasterNearZ &&
+            item.position.z < LIGHTING_SHADOWS.sceneryCasterFarZ
+        } else if (child.name === 'station-building-shell') {
+          child.visible = item.visible && item.position.z <= -63
         } else if (child.name.startsWith('stage-17-tree-full')) {
           child.visible = item.visible &&
             item.position.z >= READABILITY_PLACEMENT.vegetationFullDetailNearZ &&
@@ -6577,11 +3308,6 @@ export class RunnerEngine {
           child.visible = item.visible &&
             item.position.z >= READABILITY_PLACEMENT.vegetationLowDetailNearZ &&
             item.position.z < READABILITY_PLACEMENT.vegetationForegroundCullZ
-          child.castShadow = false
-        } else if (child.name.startsWith('stage-17-mid-support')) {
-          child.visible = item.visible &&
-            item.position.z >= READABILITY_PLACEMENT.vegetationMidSupportFarZ &&
-            item.position.z <= READABILITY_PLACEMENT.vegetationMidSupportNearZ
           child.castShadow = false
         } else if (child.name === 'stage-12-readability-bridge') {
           child.visible = item.visible &&

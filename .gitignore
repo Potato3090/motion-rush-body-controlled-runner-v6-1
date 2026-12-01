@@ -4,3 +4,5 @@ dist
 *.log
 .vite
 .control-test-build
+__pycache__/
+*.blend1

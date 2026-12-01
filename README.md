@@ -53,3 +53,34 @@ On iPhone, open the published HTTPS URL in Safari. Use **Share → Add to Home S
 npm run build
 npm start
 ```
+
+## Blender model overhaul
+
+The December 1, 2026 starting point is the annotated tag
+[`motion-rush-2026-12-01-start`](https://github.com/Potato3090/motion-rush-body-controlled-runner-v6-1/tree/motion-rush-2026-12-01-start),
+at commit `4528e0933e63ee69525f46c4ba1c430bf977ee6d`. To inspect that version
+without moving the asset branch, run `git switch --detach motion-rush-2026-12-01-start`.
+The asset overhaul is on `blender-assets-2026-12-01`.
+
+`art/motion-rush-transit.blend` contains the editable models, organized as
+named Blender collections, and the packed texture sources. The browser uses
+the compressed GLB and PNG exports in `public/assets`. The avatar's Blender
+parts use the game's existing animation pivots. Rail and city geometry is
+batched, and the foreground switches to simpler track and building geometry
+as it moves away from the camera.
+
+To regenerate the distributed assets from the model sources, run from the
+repository root with Blender 5.2, Node.js, Python 3, FFmpeg and macOS `sips`
+available:
+
+```sh
+blender --background --factory-startup --python-exit-code 1 --python art/build_assets.py
+python3 art/pack_assets.py
+blender --background --factory-startup --python-exit-code 1 --python art/render_icon.py
+sips -z 192 192 public/icon-512.png --out public/icon-192.png
+python3 art/build_sounds.py
+npm run build
+```
+
+The Blender generator replaces its output when run again. For hand edits,
+retain the named collection roots and their local origins when exporting.

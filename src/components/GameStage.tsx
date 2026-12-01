@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import { RunnerEngine } from '../game/RunnerEngine'
+import type { TransitModels } from '../game/transitModels'
 import type { CameraViewMode } from '../game/presentationSettings'
 import type { GameSnapshot, GameStatus, RunnerAction, RunnerLane } from '../game/types'
 
@@ -12,6 +13,7 @@ export interface GameStageHandle {
 }
 
 interface GameStageProps {
+  models: TransitModels
   status: GameStatus
   cameraViewMode: CameraViewMode
   onSnapshot: (snapshot: GameSnapshot) => void
@@ -20,7 +22,7 @@ interface GameStageProps {
 }
 
 const GameStage = forwardRef<GameStageHandle, GameStageProps>(function GameStage(
-  { status, cameraViewMode, onSnapshot, onCrash, onCoin },
+  { models, status, cameraViewMode, onSnapshot, onCrash, onCoin },
   ref,
 ) {
   const hostRef = useRef<HTMLDivElement>(null)
@@ -38,13 +40,13 @@ const GameStage = forwardRef<GameStageHandle, GameStageProps>(function GameStage
       onSnapshot: (snapshot) => callbacksRef.current.onSnapshot(snapshot),
       onCrash: (snapshot) => callbacksRef.current.onCrash(snapshot),
       onCoin: () => callbacksRef.current.onCoin(),
-    })
+    }, models)
     engineRef.current = engine
     return () => {
       engine.destroy()
       engineRef.current = null
     }
-  }, [])
+  }, [models])
 
   useEffect(() => {
     engineRef.current?.setStatus(status)

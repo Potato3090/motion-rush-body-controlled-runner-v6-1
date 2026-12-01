@@ -1,3 +1,5 @@
+import type { TransitModels } from './game/transitModels'
+import { TransitAudio, type Cue } from './game/transitAudio'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
   ArrowDown,
@@ -52,9 +54,9 @@ function formatNumber(value: number) {
   return new Intl.NumberFormat('en-US').format(value)
 }
 
-function App() {
+function App({ models }: { models: TransitModels }) {
   const stageRef = useRef<GameStageHandle>(null)
-  const audioContextRef = useRef<AudioContext | null>(null)
+  const [audio] = useState(() => new TransitAudio())
   const [status, setStatus] = useState<GameStatus>('menu')
   const [controlMode, setControlMode] = useState<ControlMode>('touch')
   const [snapshot, setSnapshot] = useState<GameSnapshot>(EMPTY_SNAPSHOT)
@@ -69,26 +71,9 @@ function App() {
   const [cameraViewMode, setCameraViewMode] = useState<CameraViewMode>(DEFAULT_CAMERA_VIEW_MODE)
   const [showBodyTracking, setShowBodyTracking] = useState(DEFAULT_SHOW_BODY_TRACKING)
 
-  const playTone = useCallback((frequency: number, duration: number, type: OscillatorType = 'sine', volume = 0.04) => {
-    if (muted) return
-    try {
-      const AudioContextClass = window.AudioContext || (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-      if (!AudioContextClass) return
-      const context = audioContextRef.current ?? new AudioContextClass()
-      audioContextRef.current = context
-      const oscillator = context.createOscillator()
-      const gain = context.createGain()
-      oscillator.type = type
-      oscillator.frequency.setValueAtTime(frequency, context.currentTime)
-      gain.gain.setValueAtTime(volume, context.currentTime)
-      gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + duration)
-      oscillator.connect(gain).connect(context.destination)
-      oscillator.start()
-      oscillator.stop(context.currentTime + duration)
-    } catch {
-      // Sound is a bonus. Browser autoplay rules should never stop the game.
-    }
-  }, [muted])
+  const playCue = useCallback((cue: Cue) => {
+    audio.play(cue)
+  }, [audio])
 
   const performAction = useCallback((action: RunnerAction) => {
     stageRef.current?.action(action)
@@ -118,40 +103,41 @@ function App() {
   }, [])
 
   const onCoin = useCallback(() => {
-    playTone(880, 0.085, 'sine', 0.035)
-  }, [playTone])
+    playCue('coin')
+  }, [playCue])
 
   const onCrash = useCallback((result: GameSnapshot) => {
     setFinalSnapshot(result)
     setSnapshot(result)
     setStatus('gameover')
-    playTone(92, 0.42, 'sawtooth', 0.07)
+    playCue('impact')
     if (navigator.vibrate) navigator.vibrate([75, 45, 100])
     setHighScore((current) => {
       const next = Math.max(current, result.score)
       localStorage.setItem('motion-rush-high-score', String(next))
       return next
     })
-  }, [playTone])
+  }, [playCue])
 
   const beginRun = useCallback(() => {
     stageRef.current?.reset()
     setSnapshot(EMPTY_SNAPSHOT)
     setCountdown(3)
     setStatus('countdown')
-    playTone(330, 0.1, 'square', 0.025)
-  }, [playTone])
+    audio.warmUp()
+    playCue('three')
+  }, [audio, playCue])
 
   useEffect(() => {
     if (status !== 'countdown') return
     const timers = [
-      window.setTimeout(() => { setCountdown(2); playTone(392, 0.1, 'square', 0.025) }, 680),
-      window.setTimeout(() => { setCountdown(1); playTone(494, 0.1, 'square', 0.025) }, 1360),
-      window.setTimeout(() => { setCountdown(0); playTone(740, 0.18, 'square', 0.035) }, 2040),
+      window.setTimeout(() => { setCountdown(2); playCue('two') }, 680),
+      window.setTimeout(() => { setCountdown(1); playCue('one') }, 1360),
+      window.setTimeout(() => { setCountdown(0); playCue('go') }, 2040),
       window.setTimeout(() => setStatus('playing'), 2320),
     ]
     return () => timers.forEach(window.clearTimeout)
-  }, [status, playTone])
+  }, [status, playCue])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -243,6 +229,7 @@ function App() {
   return (
     <main className={`app-shell status-${status} ${cameraDockVisible && cameraExpanded ? 'camera-open' : ''}`}>
       <GameStage
+        models={models}
         ref={stageRef}
         status={status}
         cameraViewMode={effectiveCameraViewMode}
@@ -268,7 +255,10 @@ function App() {
               {status === 'paused' ? <Play size={18} fill="currentColor" /> : <Pause size={18} fill="currentColor" />}
             </button>
           )}
-          <button className="icon-button glass" onClick={() => setMuted((value) => !value)} aria-label={muted ? 'Turn sound on' : 'Mute sound'}>
+          <button className="icon-button glass" onClick={() => {
+              audio.muted = !muted
+              setMuted(!muted)
+            }} aria-label={muted ? 'Turn sound on' : 'Mute sound'}>
             {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
           </button>
         </div>
