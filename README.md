@@ -79,7 +79,6 @@ python3 art/pack_assets.py
 blender --background --factory-startup --python-exit-code 1 --python art/render_icon.py
 sips -z 192 192 public/icon-512.png --out public/icon-192.png
 python3 art/build_sounds.py
-python3 art/build_music.py
 npm run build
 ```
 
@@ -105,7 +104,7 @@ tactile markers and diagnostic clearance boxes are authored in Blender
 and imported from the same GLB. The renderer only places and batches the
 paving over the original platform footprint.
 
-## Curved world and soundtrack
+## Curved world and pacing
 
 The playable checkpoint before the camera, terrain, audio and runner changes is
 `motion-rush-2026-12-01-pre-curved-world` at
@@ -118,10 +117,6 @@ buildings and trees share overlapping detail bands. Track dressing blends in
 over a continuous base, with fog covering the distant recycle boundary. Blender
 track spans are sectioned along their length to follow the same curve as adjacent
 pieces.
-
-The music button controls the original North Quay Rush loop independently from
-gameplay cues. The preference is stored on the device. Music fades in during
-countdown and play and fades out while paused or at the end of a run.
 
 The forward pace eases from 15.25 to the 19 cruise target through a 7.5-second
 entry. Difficulty then builds by distance, in increments of one speed unit
