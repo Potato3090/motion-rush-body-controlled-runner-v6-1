@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { setStreamBand } from './worldPresentation'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
@@ -107,6 +108,7 @@ export class TransitModels {
       return geometry.applyMatrix4(transform.matrix)
     })
     const geometry = meshes.length === 1 ? meshes[0] : merge(meshes)
+    setStreamBand(geometry)
     geometry.computeBoundingBox()
     geometry.computeBoundingSphere()
     return geometry

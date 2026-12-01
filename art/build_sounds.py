@@ -36,14 +36,15 @@ def make(name, duration, signal):
         )
 
 
-bronze = [(1,.76),(2.02,.16),(2.79,.16),(4.13,.08)]
 mallet = [(1,.76),(2.01,.18),(3.97,.055)]
 rng = Random(26012026)
 for note, frequency in [('three',392),('two',493.88),('one',587.33)]:
     make(note,.22,lambda t: .63*bell(t,frequency,16,mallet))
 make('go',.39,lambda t: .44*(bell(t,783.99,13,mallet)+bell(t,1174.66,11,mallet)*.45))
-make('coin',.27,lambda t: .56*(bell(t,1046.50,16,bronze)+
-     (.65*bell(t-.038,1567.98,18,bronze) if t>.038 else 0)))
+# Felt mallet with almost all energy below 1 kHz.
+coin_mallet = [(1,.95),(2.01,.058)]
+make('coin',.34,lambda t: .47 * (bell(t,349.23,11,coin_mallet)
+     + (.53*bell(t-.053,466.16,12,coin_mallet) if t>.053 else 0)))
 make('impact',.46,lambda t: min(1,t/.004)*(
      .66*sin(2*pi*(45*t+4.0*(1-exp(-t*8))))*exp(-t*9)+
      .24*(rng.random()*2-1)*exp(-t*34)+.14*sin(2*pi*184*t)*exp(-t*15)))

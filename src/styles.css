@@ -973,3 +973,18 @@ button:disabled { cursor: wait; opacity: .72; }
   color: inherit;
   background: #2a6877;
 }
+
+.music-muted {
+  position: relative;
+  color: #a5aab5;
+}
+.music-muted::after {
+  content: "";
+  position: absolute;
+  width: 21px;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+  transform: rotate(45deg);
+  pointer-events: none;
+}

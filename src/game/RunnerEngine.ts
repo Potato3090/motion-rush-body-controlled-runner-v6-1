@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { applyWorldPresentation, createPresentationDepth, HORIZON_LIMIT, setStreamBand, type StreamBand } from './worldPresentation'
 import { SURFACE_TILE_ATTRIBUTE, TransitModels, type TransitPlacement } from './transitModels'
 import type { CameraViewMode } from './presentationSettings'
 import type { GameSnapshot, GameStatus, RunnerAction, RunnerLane } from './types'
@@ -198,26 +199,26 @@ const ROUTE_RAMP_CENTERS = [
   (ROUTE_ROOF_BACK + ROUTE_DOWN_BACK) / 2,
 ] as const
 const CHASE_CAMERA = {
-  groundHeight: 6.05,
-  positionZ: 15.3,
-  lookHeight: 1.35,
-  lookZ: -25,
+  groundHeight: 5.85,
+  positionZ: 15.1,
+  lookHeight: 1.02,
+  lookZ: -2.35,
   surfaceHeightFactor: 1,
   surfaceLookFactor: 1,
   lateralPositionFactor: 0.72,
   lateralLookFactor: 0.44,
-  portraitFov: 61,
-  landscapeFov: 55,
+  portraitFov: 55,
+  landscapeFov: 52,
 } as const
 const RUNNER_POV_CAMERA = {
   eyeHeight: PLAYER_CHARACTER.visualFootOffset + PLAYER_CHARACTER.visualHeight * 0.88 + 1.00,
   crouchDrop: PLAYER_CHARACTER.crouchPelvisDrop * PLAYER_CHARACTER.visualScale + 0.24,
   positionZ: PLAYER_Z - 0.04,
-  lookDown: 1.1,
-  lookDistance: 28,
+  lookDown: 5.30,
+  lookDistance: 21,
   followRate: 22,
 } as const
-const CAMERA_FAR = 500
+const CAMERA_FAR = 180
 const WORLD_WIDTH = {
   serviceOuterEdge: 16,
   buildingZoneOuterEdge: 23.5,
@@ -466,8 +467,8 @@ const WORLD_PALETTE = {
 // begins after six scenery segments, while the far edge sits just beyond the
 // far-city recycle boundary and comfortably inside the 500-unit camera plane.
 const ATMOSPHERE = {
-  fogNear: SCENERY_SPACING * 6,
-  fogFar: Math.min(CAMERA_FAR * 0.62, Math.abs(CITY_DEPTH.visibility.farBackCullZ) * 1.15),
+  fogNear: 43,
+  fogFar: 105,
 } as const
 
 const TRAIN_PALETTES = [
@@ -527,6 +528,7 @@ function createWorldSurfaceMaterial(atlas: THREE.Texture) {
     varying vec3 vSurfaceNormal;
   `
   material.onBeforeCompile = (shader) => {
+    applyWorldPresentation(shader, PLAYER_Z)
     shader.uniforms.surfaceAtlas = { value: atlas }
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -601,7 +603,7 @@ function createWorldSurfaceMaterial(atlas: THREE.Texture) {
       `)
       .replace('#include <lights_fragment_maps>', familyLights)
   }
-  material.customProgramCacheKey = () => 'north-quay-material-atlas-v1'
+  material.customProgramCacheKey = () => 'north-quay-curved-material-v1'
   return material
 }
 
@@ -624,6 +626,7 @@ export class RunnerEngine {
   private readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, CAMERA_FAR)
   private readonly clock = new THREE.Clock()
   private readonly cityMaterial: THREE.MeshStandardMaterial
+  private readonly curvedDepth = createPresentationDepth(PLAYER_Z)
   private readonly trainGeometryCache = new Map<string, THREE.BufferGeometry>()
   private readonly hazardGeometryCache = new Map<string, THREE.BufferGeometry>()
   private readonly rampGeometryCache = new Map<'ascending' | 'descending', THREE.BufferGeometry>()
@@ -790,6 +793,12 @@ export class RunnerEngine {
     this.container.appendChild(this.renderer.domElement)
 
     this.createScene()
+    this.scene.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) || object.material !== this.cityMaterial) return
+      object.customDepthMaterial = this.curvedDepth
+      // The unbent GPU bounds are not suitable for camera-frustum tests.
+      object.frustumCulled = false
+    })
     this.resize()
     window.addEventListener('resize', this.resize)
     this.clock.start()
@@ -962,6 +971,7 @@ export class RunnerEngine {
     }
     geometries.forEach((geometry) => geometry.dispose())
     materials.forEach((item) => item.dispose())
+    this.curvedDepth.dispose()
     this.geometryDiagnosticMaterial?.dispose()
     this.rampGeometryCache.clear()
     this.renderer.dispose()
@@ -1004,11 +1014,10 @@ export class RunnerEngine {
     rim.position.set(-11, 12, -30)
     this.scene.add(sun, sun.target, rim)
 
-    this.createSkyline()
-
     this.camera.position.set(0, CHASE_CAMERA.groundHeight, CHASE_CAMERA.positionZ)
     this.camera.lookAt(0, CHASE_CAMERA.lookHeight, CHASE_CAMERA.lookZ)
 
+    this.createDistantSkyline()
     this.createTrackSystem()
     for (let i = 0; i < 24; i += 1) this.createScenery(i)
     this.createCityDepthLayers()
@@ -1113,26 +1122,20 @@ export class RunnerEngine {
     }
   }
 
-  private createSkyline() {
-    const skylineParts: TransitPlacement[] = [{ asset: 'tunnel', position: [0, 0, -205] }]
-    const silhouettes = ['broad-block', 'stepped-block', 'compact-tower']
-    for (let i = 0; i < CITY_DEPTH.skylineCount; i += 1) {
-      const side = i % 2 ? 1 : -1
-      const mix = ((i * 11) % 19) / 18
-      const setback = THREE.MathUtils.lerp(
-        this.cityDepthLayout.setbacks.skylineMin,
-        this.cityDepthLayout.setbacks.skylineMax,
-        mix,
-      )
-      skylineParts.push({
-        asset: `building-far-${silhouettes[i % silhouettes.length]}`,
-        position: [side * setback, 0, -118 - (i % CITY_DEPTH.skylineRows) * 21 - (i % 3) * 4],
-        scale: [1.35, 0.66 + mix * 0.48, 1.4],
+  private createDistantSkyline() {
+    const families = ['compact-tower', 'stepped-block', 'broad-block', 'podium-block']
+    const towers: TransitPlacement[] = []
+    for (let index = 0; index < 12; index += 1) {
+      const side = index % 2 ? 1 : -1
+      const row = Math.floor(index / 2)
+      towers.push({
+        asset: `building-far-${families[(index + row) % families.length]}`,
+        position: [side * (15.5 + row * 5.9), 0, -74 - row * 3.5],
+        scale: [1.21, 1.02 + (index % 3) * .095, 1.22],
       })
     }
-    const skyline = new THREE.Mesh(this.models.compose(skylineParts), this.cityMaterial)
-    skyline.castShadow = false
-    skyline.receiveShadow = false
+    const skyline = new THREE.Mesh(this.models.compose(towers), this.cityMaterial)
+    skyline.name = 'north-quay-background-silhouette'
     this.scene.add(skyline)
   }
 
@@ -1237,7 +1240,7 @@ export class RunnerEngine {
     for (const layer of this.cityDepthLayers) {
       let activeCount = 0
       for (const instance of layer.instances) {
-        if (instance.z <= layer.backCullZ || instance.z >= layer.frontCullZ) continue
+        if (instance.z <= Math.max(layer.backCullZ, -HORIZON_LIMIT) || instance.z >= layer.frontCullZ) continue
         this.instanceTransform.position.set(instance.x, instance.y, instance.z)
         this.instanceTransform.rotation.set(0, instance.rotationY, 0)
         this.instanceTransform.scale.set(1, 1, 1)
@@ -1628,7 +1631,7 @@ export class RunnerEngine {
       const coin = this.coins[index]
       this.instanceTransform.position.copy(coin.mesh.position)
       this.instanceTransform.rotation.copy(coin.mesh.rotation)
-      const inActiveRange = coin.mesh.position.z > READABILITY_PLACEMENT.coinVisibleNearZ &&
+      const inActiveRange = coin.mesh.position.z > -HORIZON_LIMIT &&
         coin.mesh.position.z < READABILITY_PLACEMENT.gameplayVisibleFarZ
       this.instanceTransform.scale.setScalar(!coin.collected && coin.mesh.visible && inActiveRange ? 1 : 0)
       this.instanceTransform.updateMatrix()
@@ -1685,7 +1688,7 @@ export class RunnerEngine {
       : mode === 'sleepers' ? sleepers
       : mode === 'bed' || mode === 'ballast' ? bed
       : [{ asset: 'station-floor' }, { asset: 'catenary' }, ...bed,
-        ...sleepers.map((sleeper) => ({ ...sleeper, asset: 'distant-sleeper' })), ...rails]
+        ...sleepers, ...rails]
 
     const track = this.createTransitInstances(base, TRACK_SEGMENTS, mode
       ? `stage-13r-track-isolation-${mode}`
@@ -1693,26 +1696,26 @@ export class RunnerEngine {
     this.trackInstances = track
     if (!mode) {
       this.detailedTrackInstances = this.createTransitInstances(
-        [{ asset: 'station-floor' }, { asset: 'station-pavement-detail' }, { asset: 'track-shoulder-services' },
-          { asset: 'catenary' }, ...bed, ...sleepers, ...rails],
+        [{ asset: 'station-pavement-detail' }, { asset: 'track-shoulder-services' }],
         TRACK_SEGMENTS,
         'stage-13r-track-foreground',
+        [33, 65, 1],
       )
     }
     const detailCapacity = TRACK_SEGMENTS * this.trackDetailTileCenters.length * LANES.length
     if (!mode || ['full', 'plates', 'fasteners'].includes(mode)) {
       this.trackConnectionInstances = this.createTransitInstances(
-        [{ asset: 'rail-plate' }], detailCapacity, 'stage-13r-track-connection-plate-tiles',
+        [{ asset: 'rail-plate' }], detailCapacity, 'stage-13r-track-connection-plate-tiles', [82, 110, 1],
       )
     }
     if (!mode || ['full', 'clips', 'fasteners'].includes(mode)) {
       this.trackFastenerInstances = this.createTransitInstances(
-        [{ asset: 'rail-clip' }], detailCapacity, 'stage-13r-track-fastener-clip-tiles',
+        [{ asset: 'rail-clip' }], detailCapacity, 'stage-13r-track-fastener-clip-tiles', [27, 50, 1],
       )
     }
     if (!mode || ['full', 'ballast'].includes(mode)) {
       this.trackBallastInstances = this.createTransitInstances(
-        [{ asset: 'ballast' }], detailCapacity, 'stage-13r-track-macro-ballast-tiles',
+        [{ asset: 'ballast' }], detailCapacity, 'stage-13r-track-macro-ballast-tiles', [50, 74, 1],
       )
     }
     const overheadGeometry = this.models.compose([{ asset: 'gantry' }])
@@ -1738,8 +1741,9 @@ export class RunnerEngine {
     this.syncTrackInstances()
   }
 
-  private createTransitInstances(placements: TransitPlacement[], count: number, name: string) {
+  private createTransitInstances(placements: TransitPlacement[], count: number, name: string, band?: StreamBand) {
     const mesh = new THREE.InstancedMesh(this.models.compose(placements), this.cityMaterial, count)
+    if (band) setStreamBand(mesh.geometry, band)
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
     mesh.frustumCulled = false
     mesh.receiveShadow = true
@@ -1802,10 +1806,11 @@ export class RunnerEngine {
       this.instanceTransform.scale.set(1, 1, 1)
       this.instanceTransform.updateMatrix()
       const trackZ = this.trackZs[index]
-      if (this.detailedTrackInstances && trackZ >= -51) {
+      if (this.detailedTrackInstances && trackZ >= PLAYER_Z - 65) {
         this.detailedTrackInstances.setMatrixAt(detailedIndex, this.instanceTransform.matrix)
         detailedIndex += 1
-      } else {
+      }
+      if (trackZ > -HORIZON_LIMIT || this.trackDiagnosticMode) {
         this.trackInstances.setMatrixAt(distantIndex, this.instanceTransform.matrix)
         distantIndex += 1
       }
@@ -1859,7 +1864,7 @@ export class RunnerEngine {
       overhead.position.set(0, 0, this.overheadZs[overheadIndex])
       overhead.rotation.set(0, 0, 0)
       overhead.scale.setScalar(1)
-      overhead.visible = true
+      overhead.visible = overhead.position.z > -HORIZON_LIMIT
     }
     this.trackInstances.count = distantIndex
     this.trackInstances.instanceMatrix.needsUpdate = true
@@ -1951,15 +1956,14 @@ export class RunnerEngine {
       placements.push({ asset: 'planter', position: [side * 7.54, platform, -4.8] })
     }
 
-    const add = (name: string, models: TransitPlacement[], visible = true, castShadow = false) => {
+    const add = (name: string, models: TransitPlacement[], band?: StreamBand) => {
       const mesh = new THREE.Mesh(this.models.compose(models), this.cityMaterial)
       mesh.name = name
       mesh.receiveShadow = true
-      mesh.castShadow = castShadow
-      mesh.visible = visible
+      if (band) setStreamBand(mesh.geometry, band)
+      mesh.userData.streamBand = band
       group.add(mesh)
     }
-    const casts = initialZ > LIGHTING_SHADOWS.sceneryCasterNearZ && initialZ < LIGHTING_SHADOWS.sceneryCasterFarZ
     const landmark = index % 8 === 1 ? 'quay-hall'
       : index % 4 === 3 ? 'quay-terrace' : undefined
     const buildingPosition: [number, number, number] = [
@@ -1994,23 +1998,23 @@ export class RunnerEngine {
       facade.push(waterTower)
       shell.push(waterTower)
     }
-    add(`stage-12-near-scenery-${index}`, [...placements, ...streetClusters], initialZ > -72, casts)
-    if (distantCanopy) add('station-canopy-silhouette', [distantCanopy], initialZ <= -72)
-    if (index % 3 !== 2 && !hasBridge) add('station-infill', [infill], initialZ > -124, casts)
-    add('station-building-detail', facade, initialZ > -63, casts)
-    add('station-building-shell', shell, initialZ <= -63)
-    const treeNear = initialZ >= READABILITY_PLACEMENT.vegetationFullDetailNearZ
+    add(`stage-12-near-scenery-${index}`, [...placements, ...streetClusters], [45, 80, 1])
+    if (distantCanopy) add('station-canopy-silhouette', [distantCanopy], [45, 80, 2])
+    if (index % 3 !== 2 && !hasBridge) add('station-infill', [infill], [82, 110, 1])
+    add('station-building-detail', facade, [36, 67, 1])
+    add('station-building-shell', shell, [36, 67, 2])
     if (hasTree) {
       const position: [number, number, number] = [planting.side * 9.2, ground, planting.treeZ]
-      add(`stage-17-tree-full-${index}`, [{ asset: `tree-${index % 3}-near`, position }], treeNear, casts)
-      add(`stage-17-tree-far-${index}`, [{ asset: `tree-${index % 3}-far`, position }], !treeNear)
+      add(`stage-17-tree-full-${index}`, [{ asset: `tree-${index % 3}-near`, position }], [33, 61, 1])
+      add(`stage-17-tree-far-${index}`, [{ asset: `tree-${index % 3}-far`, position }], [33, 61, 2])
     }
     add(`stage-17-low-vegetation-${index}`, [
       { asset: `shrub-${index % 3}`, position: [planting.side * 9.31, ground, -3.96] },
       { asset: `shrub-${(index + 2) % 3}`, position: [planting.side * 9.54, ground, -2.86], scale: [.72, .8, .86] },
-    ], initialZ < READABILITY_PLACEMENT.vegetationForegroundCullZ)
-    if (hasBridge) add('stage-12-readability-bridge', [{ asset: 'bridge' }], true, casts)
+    ], [40, 76, 1])
+    if (hasBridge) add('stage-12-readability-bridge', [{ asset: 'bridge' }])
     group.position.z = initialZ
+    this.updateSceneryVisibility(group)
     this.scenery.push(group)
     this.scene.add(group)
   }
@@ -2504,6 +2508,7 @@ export class RunnerEngine {
     })
     this.recycledGroundCoinCount = 0
     this.recycledGroundCoinLane = getCoinTrailPreferredLane(0)
+    this.updateTrackActorVisibility()
     this.syncCoinInstances()
   }
 
@@ -3262,6 +3267,36 @@ export class RunnerEngine {
     this.syncCoinInstances()
   }
 
+  private updateSceneryVisibility(item: THREE.Group) {
+    const z = item.position.z
+    const distance = PLAYER_Z - z
+    item.visible = distance < HORIZON_LIMIT && z < READABILITY_PLACEMENT.sceneryVisibleFarZ
+    const casts = item.visible && z > LIGHTING_SHADOWS.sceneryCasterNearZ &&
+      z < LIGHTING_SHADOWS.sceneryCasterFarZ
+    for (const child of item.children) {
+      if (!(child instanceof THREE.Mesh)) continue
+      const band = child.userData.streamBand as StreamBand | undefined
+      child.visible = item.visible && (!band || (band[2] === 1 ? distance < band[1] : distance >= band[0]))
+      child.castShadow = child.visible && casts && band?.[2] !== 2 &&
+        !child.name.startsWith('stage-17-low-vegetation')
+    }
+  }
+
+  private updateTrackActorVisibility() {
+    const isolated = this.trainDiagnosticMode?.includes('isolated') ||
+      this.trainDiagnosticMode?.includes('composition')
+    for (const route of this.roofRoutes) {
+      route.group.visible = !isolated &&
+        route.group.position.z + ROUTE_UP_FRONT > -HORIZON_LIMIT &&
+        route.group.position.z + ROUTE_DOWN_BACK < READABILITY_PLACEMENT.routeVisibleFarZ
+    }
+    for (const hazard of this.hazards) {
+      const bounds = this.getHazardLongitudinalBounds(hazard)
+      hazard.group.visible = !isolated && bounds.maxZ > -HORIZON_LIMIT - TRAIN_LENGTH_SYSTEM.cullSafetyMargin &&
+        bounds.minZ < READABILITY_PLACEMENT.gameplayVisibleFarZ + TRAIN_LENGTH_SYSTEM.cullSafetyMargin
+    }
+  }
+
   private updateWorld(travel: number, delta: number) {
     const totalTrackLength = TRACK_LENGTH * TRACK_SEGMENTS
     for (let index = 0; index < this.trackZs.length; index += 1) {
@@ -3279,77 +3314,21 @@ export class RunnerEngine {
     this.scenery.forEach((item) => {
       item.position.z += travel * CITY_DEPTH.parallax.foreground
       if (item.position.z > 34) item.position.z -= this.scenery.length * SCENERY_SPACING
-      item.visible = item.position.z > READABILITY_PLACEMENT.sceneryVisibleNearZ &&
-        item.position.z < READABILITY_PLACEMENT.sceneryVisibleFarZ
-      for (const child of item.children) {
-        if (!(child instanceof THREE.Mesh)) continue
-        if (child.name.startsWith('stage-12-near-scenery')) {
-          child.visible = item.visible && item.position.z > -72
-          child.castShadow = item.visible &&
-            item.position.z > LIGHTING_SHADOWS.sceneryCasterNearZ &&
-            item.position.z < LIGHTING_SHADOWS.sceneryCasterFarZ
-        } else if (child.name === 'station-canopy-silhouette') {
-          child.visible = item.visible && item.position.z <= -72 && item.position.z > -122
-        } else if (child.name === 'station-infill') {
-          child.visible = item.visible && item.position.z > -124
-          child.castShadow = child.visible && item.position.z > LIGHTING_SHADOWS.sceneryCasterNearZ &&
-            item.position.z < LIGHTING_SHADOWS.sceneryCasterFarZ
-        } else if (child.name === 'station-building-detail') {
-          child.visible = item.visible && item.position.z > -63
-          child.castShadow = child.visible && item.position.z > LIGHTING_SHADOWS.sceneryCasterNearZ &&
-            item.position.z < LIGHTING_SHADOWS.sceneryCasterFarZ
-        } else if (child.name === 'station-building-shell') {
-          child.visible = item.visible && item.position.z <= -63
-        } else if (child.name.startsWith('stage-17-tree-full')) {
-          child.visible = item.visible &&
-            item.position.z >= READABILITY_PLACEMENT.vegetationFullDetailNearZ &&
-            item.position.z < READABILITY_PLACEMENT.vegetationTreeVisibleFarZ
-          child.castShadow = child.visible &&
-            item.position.z > LIGHTING_SHADOWS.sceneryCasterNearZ &&
-            item.position.z < LIGHTING_SHADOWS.sceneryCasterFarZ
-        } else if (child.name.startsWith('stage-17-tree-far')) {
-          child.visible = item.visible &&
-            item.position.z < READABILITY_PLACEMENT.vegetationFullDetailNearZ
-          child.castShadow = false
-        } else if (child.name.startsWith('stage-17-low-vegetation')) {
-          child.visible = item.visible &&
-            item.position.z >= READABILITY_PLACEMENT.vegetationLowDetailNearZ &&
-            item.position.z < READABILITY_PLACEMENT.vegetationForegroundCullZ
-          child.castShadow = false
-        } else if (child.name === 'stage-12-readability-bridge') {
-          child.visible = item.visible &&
-            item.position.z < READABILITY_PLACEMENT.bridgeForegroundCullZ
-          child.castShadow = child.visible &&
-            item.position.z > LIGHTING_SHADOWS.sceneryCasterNearZ &&
-            item.position.z < LIGHTING_SHADOWS.sceneryCasterFarZ
-        }
-      }
+      this.updateSceneryVisibility(item)
     })
     this.updateCityDepthLayers(travel)
 
     this.roofRoutes.forEach((route) => {
       route.group.position.z += travel
       if (route.group.position.z > PLAYER_Z - ROUTE_DOWN_BACK + 7) this.recycleRoofRoute(route)
-      route.group.visible = route.group.position.z + ROUTE_UP_FRONT > READABILITY_PLACEMENT.criticalVisibleNearZ &&
-        route.group.position.z + ROUTE_DOWN_BACK < READABILITY_PLACEMENT.routeVisibleFarZ
-      if (this.trainDiagnosticMode?.includes('isolated') ||
-        this.trainDiagnosticMode?.includes('composition')) route.group.visible = false
     })
-
     this.hazards.forEach((hazard) => {
       hazard.group.position.z += travel
-      let bounds = this.getHazardLongitudinalBounds(hazard)
-      if (bounds.minZ > TRAIN_LENGTH_SYSTEM.despawnSafetyZ) {
+      if (this.getHazardLongitudinalBounds(hazard).minZ > TRAIN_LENGTH_SYSTEM.despawnSafetyZ) {
         this.recycleHazard(hazard)
-        bounds = this.getHazardLongitudinalBounds(hazard)
       }
-      hazard.group.visible = bounds.maxZ >
-        READABILITY_PLACEMENT.criticalVisibleNearZ - TRAIN_LENGTH_SYSTEM.cullSafetyMargin &&
-        bounds.minZ < READABILITY_PLACEMENT.gameplayVisibleFarZ +
-          TRAIN_LENGTH_SYSTEM.cullSafetyMargin
-      if (this.trainDiagnosticMode?.includes('isolated') ||
-        this.trainDiagnosticMode?.includes('composition')) hazard.group.visible = false
     })
+    this.updateTrackActorVisibility()
 
     this.coins.forEach((coin) => {
       if (coin.route && coin.localZ !== undefined) {

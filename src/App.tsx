@@ -17,6 +17,7 @@ import {
   HeartPulse,
   Info,
   Maximize2,
+  Music2,
   Pause,
   Play,
   RotateCcw,
@@ -63,6 +64,12 @@ function App({ models }: { models: TransitModels }) {
   const [finalSnapshot, setFinalSnapshot] = useState<GameSnapshot>(EMPTY_SNAPSHOT)
   const [countdown, setCountdown] = useState(3)
   const [muted, setMuted] = useState(false)
+  const [musicEnabled, setMusicEnabled] = useState(() => localStorage.getItem('motion-rush-music') !== 'off')
+  const runHasMusic = status === 'countdown' || status === 'playing'
+  useEffect(() => {
+    audio.setMusic(musicEnabled && runHasMusic)
+  }, [audio, musicEnabled, runHasMusic])
+  useEffect(() => () => audio.dispose(), [audio])
   const [cameraExpanded, setCameraExpanded] = useState(true)
   const [showHowTo, setShowHowTo] = useState(false)
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null)
@@ -255,10 +262,18 @@ function App({ models }: { models: TransitModels }) {
               {status === 'paused' ? <Play size={18} fill="currentColor" /> : <Pause size={18} fill="currentColor" />}
             </button>
           )}
+          <button className={`icon-button glass ${musicEnabled ? '' : 'music-muted'}`} onClick={() => {
+              const enabled = !musicEnabled
+              localStorage.setItem('motion-rush-music', enabled ? 'on' : 'off')
+              audio.setMusic(enabled && runHasMusic)
+              setMusicEnabled(enabled)
+            }} aria-label={musicEnabled ? 'Turn music off' : 'Turn music on'} aria-pressed={musicEnabled}>
+            <Music2 size={18} />
+          </button>
           <button className="icon-button glass" onClick={() => {
               audio.muted = !muted
               setMuted(!muted)
-            }} aria-label={muted ? 'Turn sound on' : 'Mute sound'}>
+            }} aria-label={muted ? 'Turn sound effects on' : 'Mute sound effects'}>
             {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
           </button>
         </div>

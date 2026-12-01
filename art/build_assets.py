@@ -460,18 +460,18 @@ for x in (-3.15,0,3.15):
     box((x,10.83,.31),(.49,.12,.028),lamp,.015,'Signal lens')
 
 begin('bridge')
-box((0,6.42,0),(18.2,.46,3.1),concrete,.08,'Precast bridge deck')
+box((0,7.57,0),(18.2,.46,3.1),concrete,.08,'Precast bridge deck')
 for x in (-8.5,8.5):
-    box((x,3.13,0),(.80,6.23,1.55),concrete,.09,'Rounded abutment pier')
+    box((x,3.705,0),(.80,7.38,1.55),concrete,.09,'Rounded abutment pier')
 for z in (-1.52,1.52):
-    box((0,7.18,z),(18.15,.095,.105),blue,.018,'Bridge coping rail')
-    box((0,6.83,z),(18.15,.11,.14),blue,.022,'Bridge bottom rail')
+    box((0,8.33,z),(18.15,.095,.105),blue,.018,'Bridge coping rail')
+    box((0,7.98,z),(18.15,.11,.14),blue,.022,'Bridge bottom rail')
     for i in range(21):
         x=(i-10)*.86
-        box((x,7.00,z),(.062,.44,.11),iron,.009,'Parapet rib')
-    box((0,6.46,z*1.10),(4.1,.40,.09),blue,.045,'Wayfinding fascia')
+        box((x,8.15,z),(.062,.44,.11),iron,.009,'Parapet rib')
+    box((0,7.61,z*1.10),(4.1,.40,.09),blue,.045,'Wayfinding fascia')
     for x in (-.72,0,.72):
-        insignia(x,6.46,z*1.14,.155,white)
+        insignia(x,7.61,z*1.14,.155,white)
 
 begin('tunnel')
 profile = [(cos(i*pi/16)*6.55,.30+sin(i*pi/16)*6.55,0) for i in range(17)]
@@ -689,57 +689,134 @@ begin('catenary')
 for x in (-3.15,0,3.15):
     rod((x,11.55,-9),(x,11.55,9),.019,iron,4,name='Overhead contact wire')
 
-# Avatar is built in rigid articulated sections aligned to the game's pivots.
+courier = material('Courier ripstop teal', '167477', .76)
+courier_shadow = material('Courier stretch side panels', '224650', .86)
+courier_trim = material('Courier reflective orange tape', 'F49B48', .55, .18, .035)
+courier_lining = material('Courier collar lining', 'D5DDD3', .81)
+courier_webbing = material('Courier pack webbing', '3A4852', .91)
+visor = material('Courier cap twill', '253744', .82)
+
+
+def garment(name, rings, mat, sides=14):
+    """Pattern-cut fabric silhouette with independent width and depth at each seam."""
+    vertices = []
+    for level,x_center,z_center,half_width,half_depth in rings:
+        for i in range(sides):
+            a = i*2*pi/sides
+            vertices.append(coords((x_center+half_width*cos(a),level,z_center+half_depth*sin(a))))
+    faces = [tuple(range(sides))]
+    for row in range(len(rings)-1):
+        for i in range(sides):
+            a,b = row*sides+i,row*sides+(i+1)%sides
+            faces.append((a,a+sides,b+sides,b))
+    faces.append(tuple(reversed(range((len(rings)-1)*sides,len(rings)*sides))))
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(vertices,[],faces)
+    # Normalize face orientation for lofts specified from ankle to shoulder.
+    bm=bmesh.new()
+    bm.from_mesh(mesh)
+    bmesh.ops.recalc_face_normals(bm,faces=bm.faces)
+    bm.to_mesh(mesh)
+    bm.free()
+    for face in mesh.polygons[1:-1]:
+        face.use_smooth=True
+    return piece(bpy.data.objects.new(name,mesh),mat,name)
+
+
 begin('avatar-pelvis')
-orb((0,.03,0),(.49,.30,.33),fabric_dark,name='Tailored hip')
-box((0,.231,0),(.92,.10,.53),rubber,.048,'Webbing waistband')
-box((0,.23,-.279),(.21,.10,.045),steel,.02,'Belt buckle')
+garment('Patterned running trouser seat',[
+    (-.29,0,0,.375,.264),(-.15,0,.012,.444,.306),(.12,0,.018,.436,.281),
+    (.29,0,0,.377,.241)],fabric_dark)
+garment('Flat woven waistband',[(.197,0,.002,.404,.252),(.282,0,.002,.389,.24)],courier_shadow)
+
 begin('avatar-torso')
-orb((0,.66,0),(.70,.71,.40),fabric,name='Sculpted running shell')
-orb((0,1.19,.25),(.40,.27,.25),white,name='Folded performance hood')
-box((0,.72,.44),(.64,.67,.23),fabric_dark,.106,'Transit day pack')
-box((0,.69,.574),(.51,.43,.052),blue,.062,'Molded pack pocket')
-insignia(0,.70,.614,.21,lamp)
-for x in (-.36,.36):
-    rod((x,1.20,-.27),(x,.23,-.34),.043,rubber,6,name='Shoulder harness')
-    box((x,.66,-.392),(.105,.12,.038),steel,.014,'Strap adjuster')
-rod((0,.21,-.37),(0,1.20,-.31),.019,white,6,name='Jacket zipper')
+garment('Tailored quarter-zip running shell',[
+    (.00,0,.01,.379,.251),(.17,0,.018,.408,.263),(.41,0,.002,.449,.271),
+    (.72,0,-.015,.523,.317),(1.04,0,-.025,.584,.304),(1.22,0,-.02,.534,.257),
+    (1.36,0,-.01,.320,.211),(1.44,0,-.013,.216,.188)],courier)
+garment('Folded stand collar',[(1.36,0,-.014,.263,.206),(1.49,0,-.024,.209,.174)],
+    courier_shadow)
+for side in (-1,1):
+    points=[(side*.366,.20,.129),(side*.414,.42,.158),(side*.497,.71,.181),
+            (side*.521,.99,.157)]
+    for start,end in zip(points,points[1:]):
+        rod(start,end,.015,courier_lining,5,name='Running-shell flatlock seam')
+    rod((side*.40,.90,-.217),(side*.36,.32,-.245),.028,courier_webbing,6,name='Low-profile harness')
+rod((0,.15,-.252),(0,1.30,-.272),.021,courier_shadow,6,name='Covered quarter zip')
+box((0,1.12,-.296),(.069,.09,.028),courier_trim,.015,'Reflective zip pull')
+box((0,.80,.314),(.58,.65,.22),courier_webbing,.097,'Compact hydration pack')
+box((0,.80,.439),(.48,.50,.040),courier_shadow,.036,'Hydration pack stretch pocket')
+for side in (-1,1):
+    rod((side*.197,1.018,.451),(side*.197,.59,.451),.014,courier_trim,5,name='Reflective piping')
+insignia(0,.84,.467,.186,courier_trim)
+rod((-.18,.54,.442),(.18,.54,.442),.033,courier_trim,5,name='Lower visibility strip')
+
 begin('avatar-head')
-rod((0,-.16,0),(0,.24,0),.18,skin,10,name='Neck')
-orb((0,.48,-.012),(.415,.475,.40),skin,3,'Sculpted face')
-for x in (-.4,.4):
-    orb((x,.44,.012),(.096,.126,.093),skin,2,'Ear')
-orb((0,.42,-.408),(.09,.10,.083),skin,2,'Nose')
-orb((0,.74,.03),(.44,.275,.397),hair,2,'Swept crop')
-for i in range(7):
-    x=(i-3)*.10
-    orb((x,.80+sin(i*.67)*.055,-.17),(.112,.173,.27),hair,2,'Hair lock')
-for x in (-.171,.171):
-    orb((x,.55,-.363),(.105,.061,.043),white,2,'Eye')
-    orb((x,.551,-.402),(.042,.046,.017),hair,2,'Pupil')
-rod((-.1,.292,-.365),(.1,.30,-.365),.018,hair,6,name='Mouth')
+garment('Neck aligned to running collar',[(-.188,0,0,.154,.135),(.174,0,-.004,.151,.137)],skin)
+garment('Sculpted jaw, cheek and forehead profile',[
+    (.103,0,-.065,.105,.133),(.17,0,-.070,.202,.176),(.30,0,-.051,.289,.227),
+    (.45,0,-.021,.319,.276),(.61,0,-.018,.312,.269),(.73,0,-.01,.266,.232),
+    (.80,0,0,.130,.154)],skin,20)
+for side in (-1,1):
+    orb((side*.306,.405,.016),(.064,.117,.072),skin,2,'Shaped ear')
+    orb((side*.116,.49,-.277),(.059,.025,.02),courier_lining,2,'Eye with upper lid')
+    orb((side*.113,.492,-.294),(.025,.025,.009),hair,2,'Iris')
+    rod((side*.065,.537,-.272),(side*.174,.543,-.258),.015,hair,5,name='Brow')
+orb((0,.396,-.287),(.057,.071,.050),skin,2,'Nasal bridge')
+rod((-.062,.274,-.273),(.055,.269,-.273),.009,hair,6,name='Mouth seam')
+garment('Low-profile cap crown',[
+    (.61,0,.008,.328,.290),(.67,0,.018,.333,.292),(.768,0,.026,.29,.267),
+    (.824,0,.023,.228,.201),(.848,0,.024,.094,.1)],visor,18)
+garment('Cargo cap lower rim',[(.605,0,.007,.329,.285),(.645,0,.007,.335,.288)],courier_shadow,18)
+polygon([(-.222,.634,.210),(.220,.634,.210),(.235,.607,.392),(.128,.595,.472),
+         (-.112,.595,.479),(-.23,.608,.400)],.025,visor,'Swept rear peak')
+box((0,.689,.292),(.159,.066,.028),courier_trim,.012,'Rear cap adjustment tab')
+
 begin('avatar-shoulder')
-orb((0,-.21,0),(.246,.32,.239),fabric,2,'Jacket sleeve')
-orb((0,-.50,0),(.174,.285,.168),fabric_dark,2,'Compression sleeve')
-box((0,-.35,.174),(.17,.17,.055),white,.025,'Sleeve patch')
+garment('Sleeve with shaped armhole and tapered elbow',[
+    (-.77,0,0,.132,.132),(-.55,0,.004,.161,.147),(-.30,0,.018,.190,.173),
+    (-.11,0,0,.202,.178),(.08,0,-.012,.154,.146)],courier)
+garment('Elastic elbow cuff',[(-.77,0,0,.138,.138),(-.711,0,0,.140,.136)],courier_shadow)
+box((0,-.25,.182),(.137,.051,.035),courier_trim,.012,'Upper sleeve visibility tab')
+
 begin('avatar-elbow')
-orb((0,-.26,0),(.161,.305,.15),fabric_dark,2,'Forearm')
-orb((0,-.62,-.016),(.157,.173,.141),skin,2,'Hand')
-orb((.112,-.56,-.075),(.075,.12,.082),skin,2,'Thumb')
-box((0,-.49,0),(.30,.105,.27),blue,.035,'Cuff')
+garment('Compression sleeve and articulated wrist',[
+    (-.563,0,-.02,.097,.100),(-.34,0,0,.130,.128),(-.155,0,.006,.153,.149),
+    (.048,0,0,.136,.132)],courier_shadow)
+garment('Sealed wrist cuff',[(-.565,0,-.02,.103,.106),(-.507,0,-.014,.111,.111)],courier_trim)
+garment('Relaxed, partially closed running hand',[
+    (-.817,0,-.02,.087,.081),(-.734,0,-.029,.111,.105),(-.634,0,-.021,.110,.095),
+    (-.55,0,-.020,.092,.086)],skin,10)
+orb((.082,-.673,-.088),(.047,.093,.042),skin,2,'Relaxed thumb')
+
 begin('avatar-hip')
-orb((0,-.36,0),(.237,.46,.231),fabric_dark,2,'Tapered running trousers')
-box((0,-.35,.195),(.26,.26,.095),blue,.057,'Cargo pocket')
+garment('Tapered nylon trouser thigh',[
+    (-.82,0,-.012,.142,.144),(-.61,0,.002,.169,.162),(-.33,0,.018,.196,.183),
+    (-.08,0,.01,.207,.19),(.113,0,.008,.210,.193)],fabric_dark)
+box((0,-.25,.191),(.185,.217,.070),courier_shadow,.042,'Bonded rear cargo pocket')
+rod((-.072,-.181,.231),(.071,-.181,.231),.011,courier_trim,5,name='Pocket pull line')
+
 begin('avatar-knee')
-orb((0,-.28,0),(.188,.43,.174),fabric_dark,2,'Lower leg')
-orb((0,-.04,-.083),(.177,.19,.15),rubber,2,'Knee reinforcement')
+garment('Shaped trouser calf with gusseted knee',[
+    (-.744,0,-.021,.102,.107),(-.59,0,-.011,.127,.120),(-.38,0,.004,.151,.146),
+    (-.193,0,.005,.158,.146),(.067,0,-.012,.147,.147)],fabric_dark)
+garment('Taped ankle hem',[(-.746,0,-.022,.106,.113),(-.674,0,-.017,.108,.113)],courier_shadow)
+rod((0,-.49,.136),(0,-.342,.153),.016,courier_trim,5,name='Heel visibility accent')
+
 begin('avatar-ankle')
-box((0,-.213,-.16),(.51,.145,.83),white,.067,'Molded foam midsole')
-orb((0,-.102,-.18),(.237,.186,.421),blue,2,'Technical sneaker upper')
-box((0,-.273,-.16),(.47,.055,.77),rubber,.025,'Split traction outsole')
+garment('Fitted molded running shoe vamp',[
+    (-.251,0,-.146,.202,.355),(-.167,0,-.149,.209,.360),(-.048,0,-.134,.183,.309),
+    (.016,0,-.074,.133,.216),(.052,0,.002,.115,.126)],courier_shadow)
+garment('Rocker foam running midsole',[
+    (-.284,0,-.151,.197,.355),(-.224,0,-.151,.213,.361),(-.194,0,-.150,.210,.361)],
+    courier_lining)
+for i in range(3):
+    box((0,-.283,.09-.206*i),(.28,.023,.143),rubber,.008,'Segmented traction tread')
 for i in range(4):
-    box((0,-.005,-.27-i*.052),(.238,.028,.024),white,.011,'Laces')
-box((0,-.12,.224),(.19,.132,.066),orange,.02,'Heel pull tab')
+    rod((-.074,-.028-i*.019,-.16-i*.048),(.076,-.028-i*.019,-.16-i*.048),
+        .012,courier_lining,5,name='Flat woven lace')
+box((0,-.051,.175),(.088,.115,.043),courier_trim,.015,'Shoe pull loop')
+
 
 begin('bench')
 for x in (-.81,.81):
@@ -1479,6 +1556,33 @@ def bake_atmosphere():
     write_texture('North Quay late-afternoon reflection', 'transit-reflection.png', width//4, height//4, lighting)
 
 
+def subdivide_track_spans():
+    """Add axial sections so adjacent meshes follow the same projected curve."""
+    bpy.context.view_layer.update()
+    names = ('station-floor','track-bed','rail','catenary','track-shoulder-services')
+    for name in names:
+        for obj in bpy.data.objects[name].children:
+            world = obj.matrix_world
+            bounds = [-(world @ Vector(v)).y for v in obj.bound_box]
+            if max(bounds) - min(bounds) < 3:
+                continue
+            inverse = world.inverted()
+            direction = world.to_3x3().transposed() @ Vector((0,1,0))
+            mesh = obj.data
+            bm = bmesh.new()
+            bm.from_mesh(mesh)
+            for i in range(-5,6):
+                z = i * 1.5
+                if min(bounds)+.01 < z < max(bounds)-.01:
+                    bmesh.ops.bisect_plane(
+                        bm, geom=list(bm.verts)+list(bm.edges)+list(bm.faces),
+                        dist=.00005, plane_co=inverse @ Vector((0,-z,0)), plane_no=direction,
+                    )
+            bm.to_mesh(mesh)
+            bm.free()
+
+
+subdivide_track_spans()
 atlas = bake_surface_atlas()
 bake_atmosphere()
 blender_materials = attach_blender_materials(atlas)
