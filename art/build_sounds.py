@@ -73,3 +73,9 @@ def power_cue(t):
 
 
 make('power', .31, power_cue)
+
+# Short composite snap and a low, soft impulse for the board shield.
+make('board-break', .31, lambda t: min(1, t / .004) * (
+     .42 * sin(2*pi*(63*t+2.2*(1-exp(-t*14)))) * exp(-t*17)
+     + .22 * (rng.random()*2-1) * exp(-t*33)
+     + .12 * bell(t, 318, 24, mallet)))

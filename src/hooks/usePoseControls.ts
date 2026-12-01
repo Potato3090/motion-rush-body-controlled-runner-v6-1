@@ -3,10 +3,13 @@ import type { PoseLandmarker as PoseLandmarkerInstance } from '@mediapipe/tasks-
 import {
   adaptivePoseSmooth,
   applyHorizontalSensitivity,
+  estimateDistanceScale,
+  removePerspectiveScale,
   normalizeHorizontalSensitivity,
   resolveAbsoluteLane,
 } from '../game/poseControlModel'
-import type { CalibrationBaseline, PoseSignal, RunnerLane } from '../game/types'
+import { CameraGestures, type CameraCommand, type PoseLandmark } from '../game/gestureModel'
+import type { CalibrationBaseline, GameStatus, PoseSignal, RunnerLane } from '../game/types'
 import {
   createVerticalIntentState,
   normalizeVerticalDisplacement,
@@ -16,17 +19,12 @@ import {
 
 export type CameraStatus = 'off' | 'requesting' | 'ready' | 'calibrating' | 'active' | 'error'
 
-interface Landmark {
-  x: number
-  y: number
-  z?: number
-  visibility?: number
-}
-
 interface UsePoseControlsOptions {
   onLaneTarget: (lane: RunnerLane) => void
   onCrouchChange: (crouching: boolean) => void
   onJump: () => void
+  onCommand: (command: CameraCommand) => void
+  commandStatus: GameStatus | null
   horizontalSensitivity: number
 }
 
@@ -52,6 +50,8 @@ export function usePoseControls({
   onLaneTarget,
   onCrouchChange,
   onJump,
+  onCommand,
+  commandStatus,
   horizontalSensitivity,
 }: UsePoseControlsOptions) {
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -59,10 +59,16 @@ export function usePoseControls({
   const streamRef = useRef<MediaStream | null>(null)
   const detectorRef = useRef<PoseLandmarkerInstance | null>(null)
   const frameRef = useRef(0)
+  const cameraRequestRef = useRef(0)
   const statusRef = useRef<CameraStatus>('off')
   const baselineRef = useRef<CalibrationBaseline | null>(null)
   const filteredRef = useRef<{ x: number; y: number; at: number } | null>(null)
-  const calibrationRef = useRef<{ started: number; x: number[]; y: number[]; torso: number[] } | null>(null)
+  const calibrationRef = useRef<{
+    started: number; x: number[]; y: number[]; torso: number[]; shoulders: number[]; hips: number[]
+  } | null>(null)
+  const distanceScaleRef = useRef(1)
+  const gesturesRef = useRef(new CameraGestures())
+  const gestureSuppressedUntilRef = useRef(0)
   const laneRef = useRef<RunnerLane>(1)
   const crouchingRef = useRef(false)
   const verticalIntentRef = useRef(createVerticalIntentState())
@@ -71,11 +77,14 @@ export function usePoseControls({
   const onLaneTargetRef = useRef(onLaneTarget)
   const onCrouchChangeRef = useRef(onCrouchChange)
   const onJumpRef = useRef(onJump)
+  const onCommandRef = useRef(onCommand)
+  const commandStatusRef = useRef(commandStatus)
   const horizontalSensitivityRef = useRef(normalizeHorizontalSensitivity(horizontalSensitivity))
 
   // Update synchronously during render so a live slider change reaches the
   // very next camera frame without recalibration or an effect-cycle delay.
   horizontalSensitivityRef.current = normalizeHorizontalSensitivity(horizontalSensitivity)
+  commandStatusRef.current = commandStatus
 
   const [status, setStatusState] = useState<CameraStatus>('off')
   const [message, setMessage] = useState('Camera is off')
@@ -94,14 +103,15 @@ export function usePoseControls({
     onLaneTargetRef.current = onLaneTarget
     onCrouchChangeRef.current = onCrouchChange
     onJumpRef.current = onJump
-  }, [onLaneTarget, onCrouchChange, onJump])
+    onCommandRef.current = onCommand
+  }, [onLaneTarget, onCrouchChange, onJump, onCommand])
 
   const setStatus = useCallback((next: CameraStatus) => {
     statusRef.current = next
     setStatusState(next)
   }, [])
 
-  const drawPose = useCallback((landmarks: Landmark[] | undefined) => {
+  const drawPose = useCallback((landmarks: PoseLandmark[] | undefined) => {
     const canvas = canvasRef.current
     const video = videoRef.current
     if (!canvas || !video) return
@@ -144,6 +154,10 @@ export function usePoseControls({
 
   const publishTrackingLoss = useCallback((confidence: number, now: number) => {
     unreliableFramesRef.current += 1
+    if (unreliableFramesRef.current >= TRACKING_LOSS_RELEASE_FRAMES) {
+      gesturesRef.current.reset()
+      filteredRef.current = null
+    }
     if (
       unreliableFramesRef.current >= TRACKING_LOSS_RELEASE_FRAMES &&
       (crouchingRef.current || verticalIntentRef.current.phase !== 'neutral')
@@ -165,9 +179,14 @@ export function usePoseControls({
     }
   }, [])
 
-  const interpretPose = useCallback((landmarks: Landmark[] | undefined, now: number) => {
+  const interpretPose = useCallback((landmarks: PoseLandmark[] | undefined, now: number) => {
     const indices = [11, 12, 23, 24]
-    if (!landmarks || indices.some((index) => !landmarks[index])) {
+    if (!landmarks || indices.some((index) => {
+      const landmark = landmarks[index]
+      return !landmark || !Number.isFinite(landmark.x) || !Number.isFinite(landmark.y) ||
+        landmark.x < 0 || landmark.x > 1 || landmark.y < 0 || landmark.y > 1 ||
+        (landmark.visibility ?? 1) < .33 || (landmark.presence ?? 1) < .33
+    })) {
       publishTrackingLoss(0, now)
       return
     }
@@ -177,24 +196,44 @@ export function usePoseControls({
       publishTrackingLoss(confidence, now)
       return
     }
-    unreliableFramesRef.current = 0
-
     const rawCenterX = average(indices.map((index) => landmarks[index].x))
     const mirroredCenterX = 1 - rawCenterX
     const shoulderY = average([landmarks[11].y, landmarks[12].y])
     const hipY = average([landmarks[23].y, landmarks[24].y])
     const torsoSize = sanitizeTorsoSize(hipY - shoulderY)
+    const video = videoRef.current
+    const aspect = video?.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 4 / 3
+    const span = (a: number, b: number) => Math.hypot(
+      (landmarks[a].x - landmarks[b].x) * aspect, landmarks[a].y - landmarks[b].y,
+    )
+    const shoulderWidth = span(11, 12)
+    const hipWidth = span(23, 24)
+    if (shoulderWidth < .035 || hipWidth < .026) {
+      publishTrackingLoss(confidence, now)
+      return
+    }
+
+    const reacquired = unreliableFramesRef.current >= TRACKING_LOSS_RELEASE_FRAMES
+    unreliableFramesRef.current = 0
+    const perspective = baselineRef.current
+    if (perspective) {
+      distanceScaleRef.current = estimateDistanceScale(
+        shoulderWidth, hipWidth, perspective, distanceScaleRef.current,
+      )
+    }
+    const normalizedX = removePerspectiveScale(mirroredCenterX, distanceScaleRef.current)
+    const normalizedY = removePerspectiveScale(shoulderY, distanceScaleRef.current)
     const previous = filteredRef.current
     const deltaSeconds = previous ? (now - previous.at) / 1000 : 1 / 30
     const filtered = previous
       ? {
-          x: adaptivePoseSmooth(previous.x, mirroredCenterX, deltaSeconds, {
+          x: adaptivePoseSmooth(previous.x, normalizedX, deltaSeconds, {
             minAlpha: 0.46,
             maxAlpha: 0.9,
             fullSpeed: 0.72,
             deadband: 0.0014,
           }),
-          y: adaptivePoseSmooth(previous.y, shoulderY, deltaSeconds, {
+          y: adaptivePoseSmooth(previous.y, normalizedY, deltaSeconds, {
             minAlpha: 0.42,
             maxAlpha: 0.86,
             fullSpeed: 0.72,
@@ -202,7 +241,7 @@ export function usePoseControls({
           }),
           at: now,
         }
-      : { x: mirroredCenterX, y: shoulderY, at: now }
+      : { x: normalizedX, y: normalizedY, at: now }
     filteredRef.current = filtered
 
     if (statusRef.current === 'calibrating') {
@@ -211,6 +250,8 @@ export function usePoseControls({
       calibration.x.push(filtered.x)
       calibration.y.push(filtered.y)
       calibration.torso.push(torsoSize)
+      calibration.shoulders.push(shoulderWidth)
+      calibration.hips.push(hipWidth)
       const progress = Math.min(1, (now - calibration.started) / CALIBRATION_MS)
       if (now - lastUiUpdateRef.current > 66) {
         lastUiUpdateRef.current = now
@@ -222,6 +263,8 @@ export function usePoseControls({
           centerX: average(calibration.x.slice(-30)),
           shoulderY: average(calibration.y.slice(-30)),
           torsoSize: sanitizeTorsoSize(average(calibration.torso.slice(-30))),
+          shoulderWidth: average(calibration.shoulders.slice(-30)),
+          hipWidth: average(calibration.hips.slice(-30)),
         }
         laneRef.current = 1
         crouchingRef.current = false
@@ -261,21 +304,24 @@ export function usePoseControls({
     const laneChanged = nextLane !== previousLane
     laneRef.current = nextLane
 
-    // This is deliberately sent on every reliable pose frame. The engine treats
-    // it as an idempotent absolute destination, not as a queued lane command.
-    onLaneTargetRef.current(nextLane)
+    const mode = commandStatusRef.current
+    const gesture = mode ? gesturesRef.current.update(landmarks, aspect, torsoSize, now, mode) : null
+    if (gesture?.command) onCommandRef.current(gesture.command)
+    const movementEnabled = mode === 'playing' || mode === 'countdown'
+    if (movementEnabled) onLaneTargetRef.current(nextLane)
 
     const wasCrouching = crouchingRef.current
-    const verticalIntent = updateVerticalIntent(deltaY, now, verticalIntentRef.current)
+    if (gesture?.engaged) gestureSuppressedUntilRef.current = now + 120
+    const suppressed = reacquired || now < gestureSuppressedUntilRef.current || mode !== 'playing'
+    const verticalIntent = suppressed
+      ? { state: { ...createVerticalIntentState(now), previousDisplacement: deltaY }, crouching: false, jumpTriggered: false }
+      : updateVerticalIntent(deltaY, now, verticalIntentRef.current)
     verticalIntentRef.current = verticalIntent.state
     crouchingRef.current = verticalIntent.crouching
     const crouchChanged = crouchingRef.current !== wasCrouching
 
-    // Like lane position, crouch is a continuously refreshed held state. This
-    // dispatch intentionally stays before onJump: a crouch-to-jump result must
-    // clear RunnerEngine.cameraCrouching synchronously before its jump guard runs.
-    onCrouchChangeRef.current(crouchingRef.current)
-
+    // Clear the held crouch before sending a jump to the runner.
+    if (movementEnabled || crouchChanged) onCrouchChangeRef.current(crouchingRef.current)
     if (verticalIntent.jumpTriggered) onJumpRef.current()
 
     const urgentUiUpdate = laneChanged || crouchChanged || verticalIntent.jumpTriggered
@@ -300,14 +346,16 @@ export function usePoseControls({
   }, [publishTrackingLoss, setStatus])
 
   const poseLoop = useCallback(() => {
+    let lastVideoTime = -1
     const runFrame = () => {
       const detector = detectorRef.current
       const video = videoRef.current
-      if (detector && video && video.readyState >= 2 && !video.paused) {
+      if (detector && video && video.readyState >= 2 && !video.paused && video.currentTime !== lastVideoTime) {
+        lastVideoTime = video.currentTime
         const now = performance.now()
         try {
           const result = detector.detectForVideo(video, now)
-          const landmarks = result.landmarks[0] as Landmark[] | undefined
+          const landmarks = result.landmarks[0] as PoseLandmark[] | undefined
           drawPose(landmarks)
           interpretPose(landmarks, now)
         } catch {
@@ -348,11 +396,12 @@ export function usePoseControls({
       return false
     }
 
+    const request = ++cameraRequestRef.current
     setError(null)
     setStatus('requesting')
     setMessage('Starting camera and pose model…')
     try {
-      const [stream, detector] = await Promise.all([
+      const [streamResult, detectorResult] = await Promise.allSettled([
         navigator.mediaDevices.getUserMedia({
           audio: false,
           video: {
@@ -364,6 +413,16 @@ export function usePoseControls({
         }),
         createDetector(),
       ])
+      const stream = streamResult.status === 'fulfilled' ? streamResult.value : null
+      const detector = detectorResult.status === 'fulfilled' ? detectorResult.value : null
+      if (request !== cameraRequestRef.current || !stream || !detector) {
+        stream?.getTracks().forEach((track) => track.stop())
+        detector?.close()
+        if (request !== cameraRequestRef.current) return false
+        if (streamResult.status === 'rejected') throw streamResult.reason
+        if (detectorResult.status === 'rejected') throw detectorResult.reason
+        return false
+      }
       streamRef.current = stream
       detectorRef.current = detector
       const video = videoRef.current
@@ -372,13 +431,20 @@ export function usePoseControls({
       video.muted = true
       video.playsInline = true
       await video.play()
+      if (request !== cameraRequestRef.current) return false
       filteredRef.current = null
       unreliableFramesRef.current = 0
       setStatus('ready')
-      setMessage('Camera ready — stand where your shoulders and hips are visible')
+      setMessage('Camera ready — keep hips and raised hands in frame')
       poseLoop()
       return true
     } catch (caught) {
+      if (request !== cameraRequestRef.current) return false
+      streamRef.current?.getTracks().forEach((track) => track.stop())
+      streamRef.current = null
+      detectorRef.current?.close()
+      detectorRef.current = null
+      if (videoRef.current) videoRef.current.srcObject = null
       const name = caught instanceof DOMException ? caught.name : ''
       const friendly =
         name === 'NotAllowedError'
@@ -399,7 +465,10 @@ export function usePoseControls({
     laneRef.current = 1
     crouchingRef.current = false
     verticalIntentRef.current = createVerticalIntentState(now)
-    calibrationRef.current = { started: now, x: [], y: [], torso: [] }
+    distanceScaleRef.current = 1
+    gesturesRef.current.reset()
+    gestureSuppressedUntilRef.current = 0
+    calibrationRef.current = { started: now, x: [], y: [], torso: [], shoulders: [], hips: [] }
     onCrouchChangeRef.current(false)
     setCalibrationProgress(0)
     setStatus('calibrating')
@@ -407,6 +476,7 @@ export function usePoseControls({
   }, [setStatus])
 
   const stopCamera = useCallback(() => {
+    cameraRequestRef.current += 1
     cancelAnimationFrame(frameRef.current)
     streamRef.current?.getTracks().forEach((track) => track.stop())
     streamRef.current = null
@@ -415,6 +485,8 @@ export function usePoseControls({
     baselineRef.current = null
     filteredRef.current = null
     calibrationRef.current = null
+    distanceScaleRef.current = 1
+    gesturesRef.current.reset()
     laneRef.current = 1
     crouchingRef.current = false
     verticalIntentRef.current = createVerticalIntentState()

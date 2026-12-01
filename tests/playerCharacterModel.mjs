@@ -35,7 +35,7 @@ const blendWeights = skins.some((skin) => [...skin.geometry.attributes.skinWeigh
   .some((value) => value > 0.05 && value < 0.95))
 assert.ok(blendWeights, 'at least one vertex interpolates between bones')
 
-assert.deepEqual(model.animations.map((clip) => clip.name).sort(), ['Crouch', 'Idle', 'Jump', 'Land', 'Run', 'Sprint'])
+assert.deepEqual(model.animations.map((clip) => clip.name).sort(), ['Crouch', 'Idle', 'Jump', 'Land', 'Ride', 'RideLow', 'Run', 'Sprint'])
 const mixer = new AnimationMixer(model.scene)
 const foot = skeleton.getBoneByName('FootL')
 const head = skeleton.getBoneByName('Head')
@@ -66,6 +66,10 @@ for (const name of ['Run', 'Sprint', 'Crouch']) {
   const [, endFoot] = sample(name, 0.999)
   assert.ok(startFoot.distanceTo(endFoot) < 0.025, `${name} loops without a foot position jump`)
 }
+const [rideHead, rideFoot] = sample('Ride', .1)
+const [lowRideHead, lowRideFoot] = sample('RideLow', .55)
+assert.ok(rideFoot.distanceTo(lowRideFoot) < .08, 'the board supports stationary feet through a duck')
+assert.ok(lowRideHead.y < rideHead.y - .5, 'the rider can crouch on the deck')
 const [headLand] = sample('Land', 0.32)
 assert.ok(headLand.y < headIdle.y - 0.2, 'the runner absorbs the landing')
 console.log('player rig, clips, foot recovery and character model tests passed')

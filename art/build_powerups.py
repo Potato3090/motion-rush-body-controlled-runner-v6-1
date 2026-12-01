@@ -157,13 +157,48 @@ for side in (-1, 1):
     for slope in (-1, 1):
         block("Applied multiplier cross", (x, y-.216, z), (.42, .035, .098), amber, .015).rotation_euler.y = slope*pi*.24
 
+asset("ride-board")
+outline = (
+    (-.14, -.98), (-.34, -.85), (-.41, -.58), (-.39, .62), (-.32, .91), (-.135, 1.03),
+    (.135, 1.03), (.32, .91), (.39, .62), (.41, -.58), (.34, -.85), (.14, -.98),
+)
+vertices = [(x, y, z + max(0, abs(y) - .65) ** 2 * .64)
+            for z in (.115, .181) for x, y in outline]
+count = len(outline)
+deck = bpy.data.meshes.new("Cruiser deck")
+deck.from_pydata(vertices, [], [tuple(range(count)), tuple(reversed(range(count, 2 * count)))] +
+                [(i, i + count, (i + 1) % count + count, (i + 1) % count) for i in range(count)])
+deck.update()
+deck.materials.append(turquoise)
+deck.materials.append(black)
+deck.polygons[1].material_index = 1
+obj = bpy.data.objects.new("Concave maple and carbon deck", deck)
+scene.collection.objects.link(obj)
+obj.parent = parent
+bevel(obj, .024)
+for y in (-.58, .62):
+    block("Anodized truck riser", (0, y, .085), (.43, .22, .09), black, .025)
+    cylinder("Alloy axle", (-.41, y, .021), (.41, y, .021), .036, steel)
+    for side in (-1, 1):
+        x = side*.37
+        cylinder("Amber urethane wheel", (x-.065, y, .022), (x+.065, y, .022), .108, yellow)
+        cylinder("Machined hub cap", (x+side*.065, y, .022), (x+side*.076, y, .022), .058, steel)
+block("Deck inlay", (0, 0, .185), (.10, .78, .012), mint, .005)
+for side in (-1, 1):
+    for y in (-.62, .62):
+        block("Truck bolt", (side*.11, y, .185), (.046, .046, .016), steel, .008)
+
+asset("board-splinter")
+block("Broken composite and enamel", (0, 0, 0), (.19, .075, .035), turquoise, .012).rotation_euler.z = .29
+block("Exposed lit inlay", (-.055, 0, .015), (.063, .054, .009), mint, .004)
+
 # Convert editable curves to mesh in the game export while keeping them in the source.
 for index, root in enumerate(roots):
     root.location.x = index * 2.4
 for area in bpy.context.screen.areas if bpy.context.screen else []:
     if area.type == "VIEW_3D":
-        area.spaces.active.region_3d.view_location = (4.8, 0, 0)
-        area.spaces.active.region_3d.view_distance = 13
+        area.spaces.active.region_3d.view_location = (7.2, 0, 0)
+        area.spaces.active.region_3d.view_distance = 17
         area.spaces.active.shading.color_type = "MATERIAL"
 bpy.context.preferences.filepaths.save_version = 0
 bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / "art/motion-rush-equipment.blend"), compress=True)

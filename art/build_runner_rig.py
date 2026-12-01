@@ -402,6 +402,13 @@ def action_pose(name, t):
             swing = -cos(2 * pi * (phase - .027))
             recoil = -cos(2 * pi * (phase - .111))
             arm.append((drive * swing - .045, 1.10 + .29 * recoil, -.11 * recoil))
+    elif name in ("Ride", "RideLow"):
+        low = name == "RideLow"
+        drop = (-.69 if low else -.23) + .020 * cycle
+        lean = (.59 if low else .17) + .025 * cycle
+        yaw, roll, sway = .22 + .024 * twist, .028 * cycle, -.035
+        targets = [(.40, .004, 0, 0), (-.47, .006, 0, 0)]
+        arm = [(.20 + .055 * cycle, .56, -.07), (-.37 + .035 * twist, .87, .04)]
     elif name == "Idle":
         drop, lean = -.028 + .016 * cycle, .035 + .015 * cycle
         yaw, roll, sway = -.055 + .020 * cycle, .018 * cycle, .028 + .020 * cycle
@@ -436,7 +443,7 @@ def action_pose(name, t):
 
 # Use NLA tracks for named independent clips and straight-through glTF export.
 rig.animation_data_create()
-clips = {"Idle": 144, "Run": 46, "Sprint": 46, "Jump": 41, "Crouch": 46, "Land": 14}
+clips = {"Idle": 144, "Run": 46, "Sprint": 46, "Jump": 41, "Crouch": 46, "Land": 14, "Ride": 85, "RideLow": 85}
 for name, duration in clips.items():
     action = bpy.data.actions.new(name)
     action.use_fake_user = True

@@ -20,20 +20,21 @@ interface GameStageProps {
   onCrash: (snapshot: GameSnapshot) => void
   onCoin: () => void
   onPowerUp: () => void
+  onBoardBreak: () => void
 }
 
 const GameStage = forwardRef<GameStageHandle, GameStageProps>(function GameStage(
-  { models, status, cameraViewMode, onSnapshot, onCrash, onCoin, onPowerUp },
+  { models, status, cameraViewMode, onSnapshot, onCrash, onCoin, onPowerUp, onBoardBreak },
   ref,
 ) {
   const hostRef = useRef<HTMLDivElement>(null)
   const engineRef = useRef<RunnerEngine | null>(null)
   const pointerStart = useRef<{ x: number; y: number } | null>(null)
-  const callbacksRef = useRef({ onSnapshot, onCrash, onCoin, onPowerUp })
+  const callbacksRef = useRef({ onSnapshot, onCrash, onCoin, onPowerUp, onBoardBreak })
 
   useEffect(() => {
-    callbacksRef.current = { onSnapshot, onCrash, onCoin, onPowerUp }
-  }, [onSnapshot, onCrash, onCoin, onPowerUp])
+    callbacksRef.current = { onSnapshot, onCrash, onCoin, onPowerUp, onBoardBreak }
+  }, [onSnapshot, onCrash, onCoin, onPowerUp, onBoardBreak])
 
   useEffect(() => {
     if (!hostRef.current) return
@@ -42,6 +43,7 @@ const GameStage = forwardRef<GameStageHandle, GameStageProps>(function GameStage
       onCrash: (snapshot) => callbacksRef.current.onCrash(snapshot),
       onCoin: () => callbacksRef.current.onCoin(),
       onPowerUp: () => callbacksRef.current.onPowerUp(),
+      onBoardBreak: () => callbacksRef.current.onBoardBreak(),
     }, models)
     engineRef.current = engine
     return () => {

@@ -1,8 +1,9 @@
+import type { BodyPerspective } from './poseControlModel'
 import type { PowerUpSnapshot } from './powerUpModel'
 
 export type GameStatus = 'menu' | 'countdown' | 'playing' | 'paused' | 'gameover'
 
-export type RunnerAction = 'left' | 'right' | 'jump' | 'slide'
+export type RunnerAction = 'left' | 'right' | 'jump' | 'slide' | 'board'
 
 export type RunnerLane = 0 | 1 | 2
 
@@ -16,6 +17,8 @@ export interface GameSnapshot {
   multiplier: number
   powerUps: PowerUpSnapshot[]
   oncomingLane: RunnerLane | null
+  boardRemaining: number
+  boardReadyAt: number
 }
 
 export interface PoseSignal {
@@ -27,7 +30,7 @@ export interface PoseSignal {
   jumpTriggered: boolean
 }
 
-export interface CalibrationBaseline {
+export interface CalibrationBaseline extends BodyPerspective {
   centerX: number
   shoulderY: number
   torsoSize: number

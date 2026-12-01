@@ -1,3 +1,5 @@
+import { BOARD_DURATION, formatBoardCooldown, loadBoardReadyAt } from './game/boardModel'
+import type { CameraCommand } from './game/gestureModel'
 import { ENTRY_SPEED, MAX_SPEED } from './game/runnerPace'
 import type { TransitModels } from './game/transitModels'
 import { POWER_UPS } from './game/powerUpModel'
@@ -17,6 +19,7 @@ import {
   Gauge,
   Hand,
   HeartPulse,
+  Layers,
   Info,
   Magnet,
   Maximize2,
@@ -50,7 +53,7 @@ import { usePoseControls } from './hooks/usePoseControls'
 
 const EMPTY_SNAPSHOT: GameSnapshot = {
   score: 0, coins: 0, distance: 0, speed: ENTRY_SPEED, multiplier: 1,
-  powerUps: [], oncomingLane: null,
+  powerUps: [], oncomingLane: null, boardRemaining: 0, boardReadyAt: 0,
 }
 const POWER_ICONS = { magnet: Magnet, jetpack: Rocket, pogo: ArrowUp, double: Zap }
 const TRACK_LANES = ['Left', 'Center', 'Right'] as const
@@ -102,13 +105,6 @@ function App({ models }: { models: TransitModels }) {
     stageRef.current?.action('jump')
   }, [])
 
-  const pose = usePoseControls({
-    onLaneTarget: setCameraLane,
-    onCrouchChange: setCameraCrouching,
-    onJump: performCameraJump,
-    horizontalSensitivity,
-  })
-
   const updateHorizontalSensitivity = useCallback((value: number) => {
     setHorizontalSensitivity(saveHorizontalSensitivity(value))
   }, [])
@@ -118,6 +114,7 @@ function App({ models }: { models: TransitModels }) {
   }, [playCue])
 
   const onPowerUp = useCallback(() => playCue('power'), [playCue])
+  const onBoardBreak = useCallback(() => playCue('board-break'), [playCue])
 
   const onCrash = useCallback((result: GameSnapshot) => {
     setFinalSnapshot(result)
@@ -133,14 +130,43 @@ function App({ models }: { models: TransitModels }) {
   }, [playCue])
 
   const beginRun = useCallback(() => {
+    setSnapshot({ ...EMPTY_SNAPSHOT, boardReadyAt: loadBoardReadyAt() })
     stageRef.current?.reset()
-    setSnapshot(EMPTY_SNAPSHOT)
     setCountdown(3)
     setStatus('countdown')
     audio.resetCoinStreak()
     audio.warmUp()
     playCue('three')
   }, [audio, playCue])
+
+  const handleCameraCommand = useCallback((command: CameraCommand) => {
+    if (command === 'restart' && status === 'gameover') beginRun()
+    else if (command === 'board' && status === 'playing') performAction('board')
+    else if (command === 'pause' && status === 'playing') setStatus('paused')
+    else if (command === 'resume' && status === 'paused') setStatus('playing')
+  }, [beginRun, performAction, status])
+
+  const pose = usePoseControls({
+    onLaneTarget: setCameraLane,
+    onCrouchChange: setCameraCrouching,
+    onJump: performCameraJump,
+    onCommand: handleCameraCommand,
+    commandStatus: controlMode === 'camera' ? status : null,
+    horizontalSensitivity,
+  })
+
+  const [boardClock, setBoardClock] = useState(Date.now)
+  useEffect(() => {
+    setBoardClock(Date.now())
+    if (snapshot.boardReadyAt <= Date.now()) return
+    const clock = window.setInterval(() => {
+      const now = Date.now()
+      setBoardClock(now)
+      if (now >= snapshot.boardReadyAt) window.clearInterval(clock)
+    }, 250)
+    return () => window.clearInterval(clock)
+  }, [snapshot.boardReadyAt])
+  const boardCooldown = formatBoardCooldown(snapshot.boardReadyAt, boardClock)
 
   useEffect(() => {
     if (status !== 'countdown') return
@@ -161,6 +187,7 @@ function App({ models }: { models: TransitModels }) {
         ArrowLeft: 'left', a: 'left', A: 'left',
         ArrowRight: 'right', d: 'right', D: 'right',
         ArrowUp: 'jump', w: 'jump', W: 'jump', ' ': 'jump',
+        b: 'board', B: 'board',
       }
       if (event.key === 'ArrowDown' || event.key.toLowerCase() === 's') {
         event.preventDefault()
@@ -251,6 +278,7 @@ function App({ models }: { models: TransitModels }) {
         onCrash={onCrash}
         onCoin={onCoin}
         onPowerUp={onPowerUp}
+        onBoardBreak={onBoardBreak}
       />
       <div className="sun-glow" aria-hidden="true" />
       <div className="grain" aria-hidden="true" />
@@ -261,7 +289,7 @@ function App({ models }: { models: TransitModels }) {
           <span>MOTION <b>RUSH</b></span>
         </div>
         <div className="topbar-actions">
-          {status !== 'menu' && status !== 'gameover' && (
+          {(status === 'playing' || status === 'paused') && (
             <button
               className="icon-button glass"
               onClick={() => setStatus(status === 'paused' ? 'playing' : 'paused')}
@@ -335,8 +363,7 @@ function App({ models }: { models: TransitModels }) {
               </button>
             </div>
           </div>
-          {cameraExpanded && (
-            <>
+          <div className="camera-content" inert={!cameraExpanded}>
               <div className="camera-frame">
                 <video ref={pose.videoRef} autoPlay muted playsInline />
                 <canvas ref={pose.canvasRef} />
@@ -397,8 +424,7 @@ function App({ models }: { models: TransitModels }) {
                   <cameraButton.icon size={16} /> {cameraButton.label}
                 </button>
               )}
-            </>
-          )}
+          </div>
         </aside>
       )}
 
@@ -525,6 +551,9 @@ function App({ models }: { models: TransitModels }) {
           <button className="primary-button compact" onClick={() => setStatus('playing')}>
             <span className="play-disc"><Play size={19} fill="currentColor" /></span><b>RESUME</b>
           </button>
+          {controlMode === 'camera' && cameraIsActive && (
+            <p className="gesture-hint">Hold your right arm out to resume.</p>
+          )}
           <button className="text-button" onClick={() => setStatus('menu')}>END RUN</button>
         </section>
       )}
@@ -542,8 +571,28 @@ function App({ models }: { models: TransitModels }) {
           <button className="primary-button compact" onClick={beginRun}>
             <span className="play-disc"><RotateCcw size={19} /></span><b>RUN AGAIN</b><ArrowRight className="button-arrow" size={20} />
           </button>
+          {controlMode === 'camera' && cameraIsActive && (
+            <p className="gesture-hint">Hold both arms straight up, hands apart, to run again.</p>
+          )}
           <button className="text-button" onClick={() => setStatus('menu')}>BACK TO HOME</button>
         </section>
+      )}
+
+      {(status === 'playing' || status === 'paused') && (
+        <button
+          className={`board-control ${snapshot.boardRemaining > 0 ? 'riding' : ''}`}
+          onClick={() => performAction('board')}
+          disabled={status !== 'playing' || boardCooldown !== null || snapshot.boardRemaining > 0}
+          aria-label={boardCooldown ? `Skateboard available in ${boardCooldown}` : 'Activate skateboard'}
+          title={controlMode === 'camera' ? 'Clap above your head to activate' : 'Press B to activate'}
+        >
+          <Layers size={15} aria-hidden="true" />
+          <span>BOARD</span>
+          <b>{boardCooldown ?? 'READY'}</b>
+          {snapshot.boardRemaining > 0 && (
+            <i aria-hidden="true" style={{ width: `${snapshot.boardRemaining / BOARD_DURATION * 100}%` }} />
+          )}
+        </button>
       )}
 
       {status === 'playing' && (
@@ -579,7 +628,8 @@ function App({ models }: { models: TransitModels }) {
             </div>
             <div className="setup-tips">
               <h3><Settings2 size={17} /> BEST CAMERA SETUP</h3>
-              <p>Prop your phone up, step back until shoulders and hips are visible, then hold a relaxed center stance while calibrating. Your live horizontal position maps directly to the three lanes.</p>
+              <p>Keep your hips and raised hands in frame. Stand in the center while calibrating.</p>
+              <p>Clap overhead to ride. Hold your left arm out to pause, or your right arm out to resume. After a run, hold both arms straight up with hands apart to restart.</p>
             </div>
             <p className="fallback-tip"><Hand size={16} /> Swipes, arrow keys, and the on-screen buttons always work as backup controls.</p>
             <button className="primary-button compact" onClick={() => setShowHowTo(false)}><Check size={18} /><b>GOT IT</b></button>

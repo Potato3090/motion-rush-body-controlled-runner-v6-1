@@ -9,6 +9,14 @@ import {
   windowsOverlap,
 } from './oncomingTrainModel'
 import { JETPACK_HEIGHT, POGO_VELOCITY, POWER_UP_ORDER, PowerUps, type PowerUpKind } from './powerUpModel'
+import {
+  BOARD_COOLDOWN_MS,
+  BOARD_DURATION,
+  BOARD_RECOVERY_SECONDS,
+  BOARD_SPEED_FACTOR,
+  loadBoardReadyAt,
+  storeBoardReadyAt,
+} from './boardModel'
 import { RunnerAnimation } from './runnerAnimation'
 import type { CameraViewMode } from './presentationSettings'
 import type { GameSnapshot, GameStatus, RunnerAction, RunnerLane } from './types'
@@ -188,6 +196,7 @@ interface RunnerEngineOptions {
   onCrash: (snapshot: GameSnapshot) => void
   onCoin: () => void
   onPowerUp?: () => void
+  onBoardBreak?: () => void
 }
 
 const LANES = [-3.15, 0, 3.15]
@@ -692,6 +701,12 @@ export class RunnerEngine {
   private readonly coinBursts: CoinBurst[] = []
   private readonly player = new THREE.Group()
   private readonly playerVisual = new THREE.Group()
+  private boardVisual?: THREE.Mesh
+  private boardBlast?: CoinBurst
+  private boardPulse?: THREE.Mesh
+  private boardRemaining = 0
+  private boardReadyAt = loadBoardReadyAt()
+  private boardRecovery = 0
   private playerShadow?: THREE.Mesh
   private landingRing?: THREE.Mesh
   private characterAnimation!: RunnerAnimation
@@ -816,6 +831,7 @@ export class RunnerEngine {
   setStatus(status: GameStatus) {
     this.status = status
     if (status === 'menu') {
+      this.resetBoard()
       this.cameraCrouching = false
       this.manualCrouching = false
       this.fallbackSlideTimer = 0
@@ -835,6 +851,7 @@ export class RunnerEngine {
     this.cameraViewMode = mode
     const runnerPov = mode === 'runner-pov'
     this.playerVisual.visible = !runnerPov
+    this.updateBoardVisual()
     if (this.playerShadow) this.playerShadow.visible = !runnerPov
 
     if (runnerPov) this.updateRunnerPovCamera(1)
@@ -873,6 +890,7 @@ export class RunnerEngine {
     if (this.cameraViewMode === 'third-person') this.resetChaseCameraPresentation()
     else this.updateRunnerPovCamera(1)
     this.landingEffectAge = 1
+    this.resetBoard()
     this.resetSceneryPlacement()
     this.resetWorldObjects()
     this.syncTrackInstances()
@@ -881,6 +899,11 @@ export class RunnerEngine {
 
   action(action: RunnerAction) {
     if (this.status !== 'playing') return
+
+    if (action === 'board') {
+      this.activateBoard()
+      return
+    }
 
     if (action === 'left') {
       this.setLaneTarget(Math.max(0, this.laneIndex - 1) as RunnerLane)
@@ -1050,6 +1073,7 @@ export class RunnerEngine {
       this.scene.add(train.group)
     }
     this.createPowerUpModels()
+    this.createBoard()
     this.createCoinPool()
     this.createCoinInstances()
 
@@ -1621,6 +1645,114 @@ export class RunnerEngine {
 
     group.position.x = LANES[lane]
     return { group, train, lane, theme, direction, trainPreset: 'long' }
+  }
+
+  private createBoard() {
+    const board = new THREE.Mesh(this.models.compose([{ asset: 'ride-board' }]), this.cityMaterial)
+    board.name = 'cruiser-skateboard'
+    board.position.y = 0.046
+    board.scale.setScalar(PLAYER_CHARACTER.visualScale)
+    board.visible = false
+    this.player.add(board)
+    this.boardVisual = board
+
+    const group = new THREE.Group()
+    group.visible = false
+    const geometry = this.models.compose([{ asset: 'board-splinter' }])
+    const velocities: THREE.Vector3[] = []
+    for (let index = 0; index < 12; index += 1) {
+      group.add(new THREE.Mesh(geometry, this.cityMaterial))
+      velocities.push(new THREE.Vector3())
+    }
+    this.boardBlast = { group, velocities, age: 1 }
+    this.scene.add(group)
+
+    const material = flatMaterial(0x75fff1, 0)
+    material.depthWrite = false
+    const pulse = new THREE.Mesh(this.models.compose([{ asset: 'landing-ring' }]), material)
+    pulse.rotation.x = -Math.PI / 2
+    pulse.visible = false
+    this.boardPulse = pulse
+    this.scene.add(pulse)
+  }
+
+  private resetBoard() {
+    this.boardRemaining = 0
+    this.boardRecovery = 0
+    if (this.boardBlast) this.boardBlast.group.visible = false
+    if (this.boardPulse) this.boardPulse.visible = false
+    this.updateBoardVisual()
+  }
+
+  private activateBoard() {
+    const now = Date.now()
+    if (now < this.boardReadyAt || this.boardRemaining > 0) return
+    this.boardReadyAt = now + BOARD_COOLDOWN_MS
+    storeBoardReadyAt(this.boardReadyAt)
+    this.boardRemaining = BOARD_DURATION
+    this.updateBoardVisual()
+    this.options.onPowerUp?.()
+    this.emitSnapshot()
+  }
+
+  private isRidingBoard() {
+    return this.boardRemaining > 0 && !this.powers.has('jetpack') && !this.powers.has('pogo')
+  }
+
+  private updateBoardVisual() {
+    if (!this.boardVisual) return
+    this.boardVisual.visible = this.isRidingBoard() && this.cameraViewMode === 'third-person'
+    this.boardVisual.rotation.z = this.playerVisual.rotation.z * .85
+  }
+
+  private breakBoard(clearRoute: boolean) {
+    if (this.boardRemaining <= 0) return false
+    this.boardRemaining = 0
+    this.boardRecovery = BOARD_RECOVERY_SECONDS
+    this.updateBoardVisual()
+    this.options.onBoardBreak?.()
+
+    if (this.boardBlast) {
+      const blast = this.boardBlast
+      blast.group.position.copy(this.player.position)
+      blast.group.position.y += .10
+      blast.group.visible = true
+      blast.age = 0
+      blast.group.children.forEach((piece, index) => {
+        const angle = index * Math.PI * 2 / blast.velocities.length
+        piece.position.set(0, 0, 0)
+        piece.rotation.set(angle, 0, 0)
+        piece.scale.setScalar(1.05)
+        blast.velocities[index].set(Math.cos(angle) * 5, 2.4 + (index % 4) * .85, Math.sin(angle) * 5)
+      })
+    }
+    if (this.boardPulse) {
+      this.boardPulse.position.copy(this.player.position)
+      this.boardPulse.position.y = this.surfaceHeight + .09
+      this.boardPulse.scale.setScalar(.8)
+      this.boardPulse.visible = true
+    }
+
+    const blastZone = { minZ: PLAYER_Z - 15, maxZ: PLAYER_Z + 7 }
+    const removed = this.hazards.filter((hazard) => hazard.active &&
+      longitudinalBoundsOverlap(blastZone, this.getHazardLongitudinalBounds(hazard)))
+    for (const hazard of removed) {
+      hazard.active = false
+      hazard.group.visible = false
+    }
+    for (const hazard of removed) if (!hazard.oncoming) this.recycleHazard(hazard)
+    if (clearRoute) {
+      for (const route of this.roofRoutes) {
+        if (route.lane !== this.laneIndex) continue
+        const localZ = PLAYER_Z - route.group.position.z
+        if (localZ >= ROUTE_DOWN_BACK && localZ <= ROUTE_UP_FRONT) this.recycleRoofRoute(route)
+      }
+    }
+    this.elevatedTransfer.active = false
+    this.surfaceTransitionKind = 'same-lane'
+    this.updateTrackActorVisibility()
+    this.emitSnapshot()
+    return true
   }
 
   private createPowerUpModels() {
@@ -2964,6 +3096,26 @@ export class RunnerEngine {
       if (progress >= 1) this.landingRing.visible = false
     }
 
+    const blast = this.boardBlast
+    if (blast?.group.visible) {
+      blast.age += delta
+      const progress = Math.min(1, blast.age / .68)
+      blast.group.children.forEach((piece, index) => {
+        const velocity = blast.velocities[index]
+        piece.position.addScaledVector(velocity, delta)
+        velocity.y -= delta * 10
+        piece.rotation.x += delta * (6 + index % 4)
+        piece.rotation.y += delta * 8
+        piece.scale.setScalar(1 - progress)
+      })
+      blast.group.visible = progress < 1
+      if (this.boardPulse) {
+        this.boardPulse.scale.setScalar(.8 + progress * 7.6)
+        const material = this.boardPulse.material as THREE.MeshBasicMaterial
+        material.opacity = (1 - progress) ** 2 * .7
+        this.boardPulse.visible = progress < 1
+      }
+    }
     this.coinBursts.forEach((burst) => {
       if (!burst.group.visible) return
       burst.age += delta
@@ -3485,7 +3637,10 @@ export class RunnerEngine {
 
   private updateGame(delta: number) {
     this.elapsed += delta
-    this.speed = this.maxSpeedTestMode ? MAX_SPEED : getRunnerSpeed(this.elapsed, this.distance)
+    const baseSpeed = this.maxSpeedTestMode ? MAX_SPEED : getRunnerSpeed(this.elapsed, this.distance)
+    this.boardRemaining = Math.max(0, this.boardRemaining - delta)
+    this.boardRecovery = Math.max(0, this.boardRecovery - delta)
+    this.speed = baseSpeed * (this.isRidingBoard() ? BOARD_SPEED_FACTOR : 1)
     const travel = this.speed * delta
     this.distance += travel
     if (this.powers.has('double')) this.bonusDistance += travel
@@ -3722,7 +3877,9 @@ export class RunnerEngine {
         0.075,
       )
       : 0
+    const riding = this.isRidingBoard()
     const clip = this.jumpMotion.airborne ? 'Jump'
+      : riding ? (sliding ? 'RideLow' : 'Ride')
       : sliding ? 'Crouch'
       : this.landingElapsed < LANDING_TOTAL_DURATION ? 'Land' : 'Run'
     this.characterAnimation.update(delta, clip, travel, this.jumpMotion.elapsed, this.landingElapsed)
@@ -3739,7 +3896,13 @@ export class RunnerEngine {
       delta,
     )
     this.playerVisual.scale.setScalar(PLAYER_CHARACTER.visualScale)
-    this.playerVisual.position.y = PLAYER_CHARACTER.visualFootOffset
+    this.playerVisual.position.y = damp(
+      this.playerVisual.position.y,
+      PLAYER_CHARACTER.visualFootOffset + (riding ? 0.112 : 0),
+      28,
+      delta,
+    )
+    this.updateBoardVisual()
     this.updatePlayerShadow(this.jumpMotion.height, landingCompression)
 
     if (this.cameraViewMode === 'runner-pov') return
@@ -3850,8 +4013,8 @@ export class RunnerEngine {
       this.trainDiagnosticMode?.includes('composition')) return
     const playerX = this.player.position.x
     this.collectPowerUp()
-    const jetpackSafe = this.powers.has('jetpack') || this.jetpackGrace > 0
-    if (!jetpackSafe) for (const hazard of this.hazards) {
+    const protectedFromImpact = this.powers.has('jetpack') || this.jetpackGrace > 0 || this.boardRecovery > 0
+    if (!protectedFromImpact) for (const hazard of this.hazards) {
       if (!hazard.active || hazard.hit) continue
       const xDistance = Math.abs(LANES[hazard.lane] - playerX)
       const insideLongitudinalCollider = hazard.kind === 'block'
@@ -3878,6 +4041,7 @@ export class RunnerEngine {
           safelyOnTrainRoof ||
           (hazard.kind === 'block' && validAdjacentRoofTransfer)
         if (!safe) {
+          if (this.breakBoard(false)) break
           hazard.hit = true
           this.crash()
           return
@@ -3885,15 +4049,17 @@ export class RunnerEngine {
       }
     }
 
-    if (!jetpackSafe && this.surfaceTransitionKind === 'unsupported') {
+    if (!protectedFromImpact && this.boardRecovery === 0 && this.surfaceTransitionKind === 'unsupported') {
       const targetRouteSurface = this.getRouteSurfaceAtWorldZ(this.laneIndex, PLAYER_Z)
       if (
         targetRouteSurface > 0.62 &&
         Math.abs(LANES[this.laneIndex] - playerX) < 1.08 &&
         !clearsTrainRoofTop(this.player.position.y, targetRouteSurface)
       ) {
-        this.crash()
-        return
+        if (!this.breakBoard(true)) {
+          this.crash()
+          return
+        }
       }
     }
 
@@ -3932,6 +4098,8 @@ export class RunnerEngine {
       multiplier: Math.min(5, 1 + Math.floor(this.distance / 300)) * (this.powers.has('double') ? 2 : 1),
       powerUps: this.powers.snapshot(),
       oncomingLane: this.nearbyOncomingLane(),
+      boardRemaining: this.boardRemaining,
+      boardReadyAt: this.boardReadyAt,
     }
   }
 

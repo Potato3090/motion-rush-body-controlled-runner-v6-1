@@ -3,7 +3,7 @@ import { JUMP_ASCENT_GRAVITY, JUMP_DESCENT_GRAVITY, JUMP_INITIAL_VELOCITY, LANDI
 import { ENTRY_SPEED, MAX_SPEED } from './runnerPace'
 
 const groundClips = ['Run', 'Sprint', 'Crouch'] as const
-const clipNames = ['Idle', ...groundClips, 'Jump', 'Land'] as const
+const clipNames = ['Idle', ...groundClips, 'Jump', 'Land', 'Ride', 'RideLow'] as const
 type RunnerClip = typeof clipNames[number]
 type RunnerState = Exclude<RunnerClip, 'Sprint'>
 
@@ -37,9 +37,11 @@ export class RunnerAnimation {
       Jump: getAction('Jump'),
       Crouch: getAction('Crouch'),
       Land: getAction('Land'),
+      Ride: getAction('Ride'),
+      RideLow: getAction('RideLow'),
     }
     for (const name of clipNames) {
-      this.actions[name].paused = name !== 'Idle'
+      this.actions[name].paused = name !== 'Idle' && name !== 'Ride' && name !== 'RideLow'
     }
     this.reset()
   }

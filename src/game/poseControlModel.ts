@@ -71,3 +71,27 @@ export function adaptivePoseSmooth(
   const alpha = options.minAlpha + (options.maxAlpha - options.minAlpha) * motionRatio
   return previous + difference * alpha
 }
+
+export interface BodyPerspective {
+  shoulderWidth: number
+  hipWidth: number
+}
+
+export function estimateDistanceScale(
+  shoulderWidth: number, hipWidth: number, baseline: BodyPerspective, previous: number,
+) {
+  const shoulders = shoulderWidth / baseline.shoulderWidth
+  const hips = hipWidth / baseline.hipWidth
+  if (!(shoulders > 0) || !(hips > 0) || !Number.isFinite(shoulders + hips)) return previous
+  const agreement = Math.abs(Math.log(shoulders / hips))
+  const sample = agreement < .19 ? Math.sqrt(shoulders * hips)
+    : Math.abs(shoulders - previous) < Math.abs(hips - previous) ? shoulders : hips
+  const clamped = Math.max(.43, Math.min(2.35, sample))
+  // Agreeing width changes are usually perspective. A width change isolated
+  // to the hips or shoulders is more often a turn, an occlusion or a lean.
+  return previous + (clamped - previous) * (agreement < .19 ? .91 : .17)
+}
+
+export function removePerspectiveScale(coordinate: number, scale: number) {
+  return .5 + (coordinate - .5) / scale
+}
