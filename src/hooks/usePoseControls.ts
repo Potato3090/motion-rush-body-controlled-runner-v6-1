@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PoseLandmarker as PoseLandmarkerInstance } from '@mediapipe/tasks-vision'
+import simdLoader from '@mediapipe/tasks-vision/vision_wasm_internal.js?url'
+import simdBinary from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url'
+import scalarLoader from '@mediapipe/tasks-vision/vision_wasm_nosimd_internal.js?url'
+import scalarBinary from '@mediapipe/tasks-vision/vision_wasm_nosimd_internal.wasm?url'
+import poseModel from '../assets/mediapipe/pose_landmarker_lite.task?url'
 import {
   adaptivePoseSmooth,
   applyHorizontalSensitivity,
@@ -28,9 +33,6 @@ interface UsePoseControlsOptions {
   horizontalSensitivity: number
 }
 
-const WASM_ROOT = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm'
-const MODEL_URL =
-  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task'
 const CALIBRATION_MS = 1200
 const T_CALIBRATION_MS = 800
 const T_POSE_CONFIRM_MS = 180
@@ -452,9 +454,11 @@ export function usePoseControls({
 
   const createDetector = useCallback(async () => {
     const { FilesetResolver, PoseLandmarker } = await import('@mediapipe/tasks-vision')
-    const vision = await FilesetResolver.forVisionTasks(WASM_ROOT)
+    const vision = await FilesetResolver.isSimdSupported()
+      ? { wasmLoaderPath: simdLoader, wasmBinaryPath: simdBinary }
+      : { wasmLoaderPath: scalarLoader, wasmBinaryPath: scalarBinary }
     const options = {
-      baseOptions: { modelAssetPath: MODEL_URL, delegate: 'GPU' as const },
+      baseOptions: { modelAssetPath: poseModel, delegate: 'GPU' as const },
       runningMode: 'VIDEO' as const,
       numPoses: 1,
       minPoseDetectionConfidence: 0.52,
@@ -466,7 +470,7 @@ export function usePoseControls({
     } catch {
       return PoseLandmarker.createFromOptions(vision, {
         ...options,
-        baseOptions: { modelAssetPath: MODEL_URL, delegate: 'CPU' },
+        baseOptions: { ...options.baseOptions, delegate: 'CPU' },
       })
     }
   }, [])

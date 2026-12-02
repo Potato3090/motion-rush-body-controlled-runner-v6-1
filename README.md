@@ -1,6 +1,15 @@
-# Motion Rush V6.1
+# Motion Rush: North Quay
 
-A mobile-first endless runner controlled by body movement through the phone's front camera. V6.1 adds a selectable Third Person / Runner POV camera and an optional in-game body-tracking visualization.
+Potato3090’s mobile endless runner. Play with Swipe, keyboard, or Body Cam in Third Person or Runner POV.
+
+**Play the current release:** [Motion Rush: North Quay](https://motion-rush-v6-1-live-3090.netlify.app/)
+
+## Install and play offline
+
+- **iPhone:** Open the link in Safari, tap **Share → Add to Home Screen**, then enable **Open as Web App** and tap **Add**.
+- **Android:** Open the link in Chrome, then choose **⋮ → Install app** or **Install and create shortcut → Install**.
+- Open the installed app once while connected. Wait for **Offline ready** in the main menu before going offline. Both Swipe and Body Cam work from local files, and Body Cam needs camera permission.
+- Share the same production link with friends. They can play directly in the browser without signing in.
 
 ## V6.1 baseline
 
@@ -17,8 +26,6 @@ The mechanical phase is considered complete for now. Unless a critical regressio
 - scoring, collision, and core gameplay flow
 
 Development from this point should focus on visual polish only: environment art, trains, buildings, character presentation, animation feel, lighting, materials, HUD, effects, audio presentation, scene composition, and mobile performance. Visual improvements must preserve the current mechanics and responsiveness.
-
-Public production build: https://motion-rush-v6-live-3090.netlify.app
 
 V7 remains separate and must not be modified as part of V6 polishing.
 
@@ -45,7 +52,7 @@ On iPhone, open the published HTTPS URL in Safari. Use **Share → Add to Home S
 - Calibrate in a relaxed neutral stance.
 - After calibration, choose Third Person or Runner POV and whether the existing body-tracking dock remains visible during the run.
 - Pose landmarks are processed locally in the browser. No camera frames are sent to this app or stored.
-- The MediaPipe pose model is downloaded on first use and then cached by the PWA.
+- The PWA caches the MediaPipe runtime and model during setup. [Google MediaPipe Pose Landmarker Lite](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker) is distributed with the [Apache 2.0 license](public/licenses/mediapipe.txt). The bundled model is the [version 1 float16 model](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task).
 
 ## Production build
 

@@ -103,8 +103,14 @@ export function stepJumpMotion(
         (surface.kind === 'ramp' || previousKind === 'ramp') &&
         Math.abs(previousFloor - floor) < 0.4)
     )
-    if (velocity < 0 && previousWorldHeight >= (continuousRamp ? previousFloor : floor) - 1e-6 &&
-      nextWorldHeight <= floor + 1e-6) {
+    const previousGap = previousWorldHeight - (continuousRamp ? previousFloor : floor)
+    const nextGap = nextWorldHeight - floor
+    // An uphill ramp can close the gap even while the runner is still rising.
+    // Ground also catches a runner coming out from beneath an elevated surface.
+    const crossedSurface = previousGap >= -1e-6 && nextGap <= 1e-6 &&
+      (continuousRamp ? nextGap < previousGap : velocity < 0)
+    const reachedGround = floor === 0 && velocity < 0 && nextWorldHeight <= 0
+    if (crossedSurface || reachedGround) {
       return { state: createGroundedJumpMotion(), landed: true, landedAt: framePosition }
     }
     previousFloor = floor

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { HAZARD_VISUAL_FAMILIES } from '../.control-test-build/hazardVisualModel.js'
+import { HAZARD_VISUAL_FAMILIES, hitsSlideBarrier } from '../.control-test-build/hazardVisualModel.js'
 import { TRACK_SYSTEM } from '../.control-test-build/trackSystemModel.js'
 
 const laneSpacing = 3.15
@@ -42,5 +42,16 @@ assert.notEqual(
   HAZARD_VISUAL_FAMILIES.slide.panel.centerY,
   'movement requirements do not share one scaled silhouette',
 )
+
+const feet = (x, y) => ({ x, y, z: 0 })
+const barrier = { x: 0, y: 0, z: 0.9 }
+const check = (before, after, crouched = false) => hitsSlideBarrier(before, after, barrier, 1.8, 2.81, crouched)
+assert.equal(check(feet(0, 0), feet(0, 0)), true, 'checks a barrier crossed within one frame')
+assert.equal(check(feet(0, 0), feet(0, 0), true), false, 'a crouch clears the lower opening')
+assert.equal(check(feet(0, 3.2), feet(0, 3.6)), false, 'a high jump clears the top')
+assert.equal(check(feet(0, 2.4), feet(0, 3.6)), true, 'the runner is still too low when entering')
+assert.equal(check(feet(0, 3.6), feet(0, 2.4)), true, 'the runner lands before clearing the rear edge')
+assert.equal(check(feet(0, 1), feet(0, 1), true), true, 'an elevated crouch still hits the panel')
+assert.equal(check(feet(3.15, 0), feet(3.15, 0)), false, 'an adjacent lane remains clear')
 
 console.log('hazardVisualModel: family, lane, support, opening, and collider checks passed')

@@ -116,6 +116,7 @@ import {
 import {
   HAZARD_VISUAL_FAMILIES,
   getHazardVisualFamily,
+  hitsSlideBarrier,
 } from './hazardVisualModel.js'
 import {
   compositionHasTree,
@@ -233,14 +234,13 @@ const CHASE_CAMERA = {
 const TRACK_RECYCLE_Z = CHASE_CAMERA.positionZ + TRACK_LENGTH / 2 + 1.5
 const TRACK_DRESSING_FADE: StreamBand = [35, 75, 3]
 const RUNNER_POV_CAMERA = {
-  eyeHeight: 3.155,
-  crouchDrop: PLAYER_CHARACTER.crouchPelvisDrop * PLAYER_CHARACTER.visualScale * 0.42,
+  standingEyeHeight: 2.72,
+  crouchingEyeHeight: 1.08,
   positionZ: PLAYER_Z - 0.04,
   lookDown: 4.45,
   lookDistance: 21,
-  followRate: 5.2,
-  jumpFollow: 0.23,
-  surfaceFollow: 0.76,
+  lateralFollowRate: 5.2,
+  verticalFollowRate: 32,
 } as const
 const CAMERA_FAR = 180
 const WORLD_WIDTH = {
@@ -698,6 +698,7 @@ export class RunnerEngine {
   private readonly roofRoutes: RoofRoute[] = []
   private readonly coinBursts: CoinBurst[] = []
   private readonly player = new THREE.Group()
+  private readonly previousPlayerPosition = new THREE.Vector3()
   private readonly playerVisual = new THREE.Group()
   private boardVisual?: THREE.Mesh
   private boardBlast?: CoinBurst
@@ -839,7 +840,7 @@ export class RunnerEngine {
       this.surfaceTransitionKind = 'same-lane'
       this.elevatedTransfer.active = false
       if (this.cameraViewMode === 'third-person') this.resetChaseCameraPresentation()
-      else this.updateRunnerPovCamera(1)
+      else this.updateRunnerPovCamera()
     }
     if (status === 'playing') this.clock.getDelta()
   }
@@ -852,7 +853,7 @@ export class RunnerEngine {
     this.updateBoardVisual()
     if (this.playerShadow) this.playerShadow.visible = !runnerPov
 
-    if (runnerPov) this.updateRunnerPovCamera(1)
+    if (runnerPov) this.updateRunnerPovCamera()
     else this.resetChaseCameraPresentation()
   }
 
@@ -886,7 +887,7 @@ export class RunnerEngine {
     this.surfaceHeight = 0
     this.previousSurfaceHeight = 0
     if (this.cameraViewMode === 'third-person') this.resetChaseCameraPresentation()
-    else this.updateRunnerPovCamera(1)
+    else this.updateRunnerPovCamera()
     this.landingEffectAge = 1
     this.boardReadyAt = 0
     this.resetBoard()
@@ -3645,9 +3646,10 @@ export class RunnerEngine {
     this.score = Math.floor((this.distance + this.bonusDistance) * 4.5) + this.coinCount * 25 + this.bonusCoinScore
     this.updatePowerTimers(delta)
 
+    this.previousPlayerPosition.copy(this.player.position)
     this.updateWorld(travel, delta)
     this.updatePlayer(delta, travel)
-    this.checkCollisions()
+    this.checkCollisions(this.previousPlayerPosition, travel)
 
     this.snapshotTimer += delta
     if (this.snapshotTimer > 0.09) {
@@ -3971,17 +3973,20 @@ export class RunnerEngine {
     this.aimChaseCamera()
   }
 
-  private updateRunnerPovCamera(delta: number) {
+  private updateRunnerPovCamera(delta?: number) {
     const playing = this.status === 'playing'
     const crouchBlend = playing ? this.crouchVisualBlend : 0
-    const jumpHeight = playing ? this.jumpMotion.height : 0
-    const jumpFollow = this.powers.has('jetpack') || this.jetpackGrace > 0 ? 0.78 : RUNNER_POV_CAMERA.jumpFollow
-    const targetY = RUNNER_POV_CAMERA.eyeHeight +
-      this.surfaceHeight * RUNNER_POV_CAMERA.surfaceFollow +
-      jumpHeight * jumpFollow - crouchBlend * RUNNER_POV_CAMERA.crouchDrop
-    this.camera.position.x = damp(this.camera.position.x, this.player.position.x, RUNNER_POV_CAMERA.followRate, delta)
-    this.camera.position.y = damp(this.camera.position.y, targetY, RUNNER_POV_CAMERA.followRate, delta)
-    this.camera.position.z = RUNNER_POV_CAMERA.positionZ
+    const eyeHeight = THREE.MathUtils.lerp(
+      RUNNER_POV_CAMERA.standingEyeHeight, RUNNER_POV_CAMERA.crouchingEyeHeight, crouchBlend,
+    )
+    // Physics already resolves feet height through takeoff, ramp contact and landing.
+    const targetY = (playing ? this.player.position.y : 0) + eyeHeight
+    const targetX = playing ? this.player.position.x : 0
+    this.camera.position.set(
+      delta === undefined ? targetX : damp(this.camera.position.x, targetX, RUNNER_POV_CAMERA.lateralFollowRate, delta),
+      delta === undefined ? targetY : damp(this.camera.position.y, targetY, RUNNER_POV_CAMERA.verticalFollowRate, delta),
+      RUNNER_POV_CAMERA.positionZ,
+    )
     this.camera.lookAt(
       this.camera.position.x,
       this.camera.position.y - RUNNER_POV_CAMERA.lookDown,
@@ -4006,45 +4011,37 @@ export class RunnerEngine {
     }
   }
 
-  private checkCollisions() {
+  private checkCollisions(previousFeet = this.player.position, travel = 0) {
     if (this.trainDiagnosticMode?.includes('isolated') ||
       this.trainDiagnosticMode?.includes('composition')) return
-    const playerX = this.player.position.x
+    const feet = this.player.position
+    const playerX = feet.x
     this.collectPowerUp()
     const protectedFromImpact = this.powers.has('jetpack') || this.jetpackGrace > 0 || this.boardRecovery > 0
     if (!protectedFromImpact) for (const hazard of this.hazards) {
       if (!hazard.active || hazard.hit) continue
-      const xDistance = Math.abs(LANES[hazard.lane] - playerX)
-      const insideLongitudinalCollider = hazard.kind === 'block'
-        ? Math.abs(hazard.group.position.z - PLAYER_Z) <
-          hazard.train.composition.totalLength / 2 - 0.05
-        : Math.abs(hazard.group.position.z - PLAYER_Z) <
-          getHazardVisualFamily(hazard.kind).colliderHalfDepth
-      const colliderHalfWidth = hazard.kind === 'block'
-        ? 1.08
-        : getHazardVisualFamily(hazard.kind).colliderHalfWidth
-      if (insideLongitudinalCollider && xDistance < colliderHalfWidth) {
-        const sliding = this.isCrouching()
-        const validAdjacentRoofTransfer = isValidAdjacentRoofTransfer(
-          this.jumpMotion.airborne,
-          this.surfaceTransitionKind,
-        )
-        const safelyOnTrainRoof = hazard.kind === 'block' && clearsTrainRoofTop(
-          this.player.position.y,
-          OBSTACLE_TRAIN_ROOF_HEIGHT,
-        )
-        const safe =
-          (hazard.kind === 'jump' && this.jumpMotion.height > JUMP_CLEARANCE_HEIGHT) ||
-          (hazard.kind === 'slide' && sliding) ||
-          safelyOnTrainRoof ||
-          (hazard.kind === 'block' && validAdjacentRoofTransfer)
-        if (!safe) {
-          if (this.breakBoard(false)) break
-          hazard.hit = true
-          this.crash()
-          return
-        }
+      if (hazard.kind === 'slide') {
+        const { centerY, height } = getHazardVisualFamily('slide').panel
+        const top = hazard.visual.geometry.boundingBox?.max.y ?? centerY + height / 2
+        if (!hitsSlideBarrier(previousFeet, feet, hazard.group.position, travel, top,
+          this.isCrouching() && !this.jumpMotion.airborne)) continue
+      } else {
+        const halfDepth = hazard.kind === 'block'
+          ? hazard.train.composition.totalLength / 2 - 0.05
+          : getHazardVisualFamily('jump').colliderHalfDepth
+        const halfWidth = hazard.kind === 'block' ? 1.08 : getHazardVisualFamily('jump').colliderHalfWidth
+        if (Math.abs(hazard.group.position.z - PLAYER_Z) >= halfDepth ||
+          Math.abs(LANES[hazard.lane] - playerX) >= halfWidth) continue
+        const clearsObstacle = hazard.kind === 'jump'
+          ? this.jumpMotion.height > JUMP_CLEARANCE_HEIGHT
+          : clearsTrainRoofTop(feet.y, OBSTACLE_TRAIN_ROOF_HEIGHT) ||
+            isValidAdjacentRoofTransfer(this.jumpMotion.airborne, this.surfaceTransitionKind)
+        if (clearsObstacle) continue
       }
+      if (this.breakBoard(false)) break
+      hazard.hit = true
+      this.crash()
+      return
     }
 
     if (!protectedFromImpact && this.boardRecovery === 0 && this.surfaceTransitionKind === 'unsupported') {

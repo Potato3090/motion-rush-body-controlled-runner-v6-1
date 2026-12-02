@@ -1,6 +1,6 @@
 export type Cue = 'three' | 'two' | 'one' | 'go' | 'coin' | 'impact' | 'power' | 'board-break'
 
-const COIN_STREAK_GAP = 0.64
+const COIN_STREAK_GAP = 0.36
 const COIN_STREAK_RANGE = 16
 const COIN_STREAK_DECAY = 0.855
 

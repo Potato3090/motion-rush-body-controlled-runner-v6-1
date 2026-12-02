@@ -11,7 +11,7 @@ export default defineConfig({
       manifest: {
         name: 'Motion Rush — Body-Controlled Runner',
         short_name: 'Motion Rush',
-        description: 'Move your body. Own the track. A camera-controlled endless runner.',
+        description: 'Run through North Quay with Swipe or Body Cam. Install and play offline.',
         theme_color: '#100b2d',
         background_color: '#100b2d',
         display: 'standalone',
@@ -33,26 +33,9 @@ export default defineConfig({
         ]
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2,glb,mp3,wav}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,webp,woff2,glb,mp3,wav,wasm,task}'],
+        maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
         navigateFallback: 'index.html',
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/cdn\.jsdelivr\.net\/npm\/@mediapipe\//,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'pose-runtime',
-              expiration: { maxEntries: 12, maxAgeSeconds: 60 * 60 * 24 * 30 }
-            }
-          },
-          {
-            urlPattern: /^https:\/\/storage\.googleapis\.com\/mediapipe-models\//,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'pose-model',
-              expiration: { maxEntries: 2, maxAgeSeconds: 60 * 60 * 24 * 30 }
-            }
-          }
-        ]
       }
     })
   ],

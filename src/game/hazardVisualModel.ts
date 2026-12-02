@@ -84,3 +84,42 @@ export const HAZARD_VISUAL_FAMILIES: Record<StaticHazardKind, HazardVisualFamily
 export function getHazardVisualFamily(kind: StaticHazardKind) {
   return HAZARD_VISUAL_FAMILIES[kind]
 }
+
+function getCrossingInterval(start: number, end: number, halfExtent: number): [number, number] | null {
+  if (start === end) return Math.abs(start) < halfExtent ? [0, 1] : null
+  const first = (-halfExtent - start) / (end - start)
+  const second = (halfExtent - start) / (end - start)
+  return [Math.max(0, Math.min(first, second)), Math.min(1, Math.max(first, second))]
+}
+
+interface BarrierPosition {
+  x: number
+  y: number
+  z: number
+}
+
+export function hitsSlideBarrier(
+  previousFeet: BarrierPosition,
+  feet: BarrierPosition,
+  barrier: BarrierPosition,
+  travel: number,
+  top: number,
+  crouching: boolean,
+) {
+  const { colliderHalfWidth, colliderHalfDepth, openingHeight } = HAZARD_VISUAL_FAMILIES.slide
+  const depth = getCrossingInterval(previousFeet.z - barrier.z + travel, feet.z - barrier.z, colliderHalfDepth)
+  if (!depth || depth[0] >= depth[1]) return false
+  const width = getCrossingInterval(previousFeet.x - barrier.x, feet.x - barrier.x, colliderHalfWidth)
+  if (!width) return false
+  const enter = Math.max(depth[0], width[0])
+  const exit = Math.min(depth[1], width[1])
+  if (enter >= exit) return false
+
+  const verticalTravel = feet.y - previousFeet.y
+  const entryHeight = previousFeet.y + verticalTravel * enter - barrier.y
+  const exitHeight = previousFeet.y + verticalTravel * exit - barrier.y
+  if (Math.min(entryHeight, exitHeight) >= top) return false
+
+  const crouchedHeight = 1.2
+  return !crouching || Math.max(entryHeight, exitHeight) + crouchedHeight > openingHeight
+}

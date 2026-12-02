@@ -14,6 +14,11 @@ import {
   stepJumpMotion,
   tryStartJump,
 } from '../.control-test-build/jumpMotion.js'
+import {
+  getRouteSurfaceHeight,
+  ROUTE_RAMP_LENGTH,
+  ROUTE_ROOF_HEIGHT,
+} from '../.control-test-build/runnerRouteModel.js'
 
 function simulateJump(fps) {
   const delta = 1 / fps
@@ -133,6 +138,31 @@ const rampSide = (fraction) => fraction < 0.5
   : { height: 2.2, lane: 1, kind: 'ramp' }
 assert.equal(stepJumpMotion({ ...descending, height: 1.3 }, 0.05, 0, rampSide).landed, false,
   'a ramp entered from the side above the feet remains a side contact')
+
+for (const [speed, takeoffGap] of [[15.25, 1.3], [19, 3], [35, 1], [35, 9]]) {
+  for (const fps of [20, 30, 60, 120]) {
+    const delta = 1 / fps
+    let jump = tryStartJump(grounded).state
+    let landing
+    for (let frame = 0; frame < fps && jump.airborne; frame += 1) {
+      const sampleRamp = (fraction) => {
+        const distanceToRamp = takeoffGap - speed * (frame + fraction) * delta
+        const height = getRouteSurfaceHeight(
+          distanceToRamp, 0, -ROUTE_RAMP_LENGTH, -38, -38 - ROUTE_RAMP_LENGTH, ROUTE_ROOF_HEIGHT,
+        )
+        return { height, lane: 1, kind: height === 0 ? 'ground' : height === ROUTE_ROOF_HEIGHT ? 'roof' : 'ramp' }
+      }
+      const step = stepJumpMotion(jump, delta, 0, sampleRamp)
+      jump = step.state
+      if (step.landed) landing = sampleRamp(step.landedAt)
+      else assert.ok(jump.height >= sampleRamp(1).height - 1e-6, 'the runner stays above the ramp')
+    }
+    assert.equal(landing?.kind, 'ramp', `lands on the incline at ${speed} m/s and ${fps} FPS`)
+  }
+}
+
+const belowGround = { ...descending, height: -0.02 }
+assert.equal(stepJumpMotion(belowGround, 1 / 60).landed, true, 'exposed ground catches a missed landing')
 
 const simulations = [30, 60, 120].map(simulateJump)
 for (const simulation of simulations) {

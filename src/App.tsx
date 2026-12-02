@@ -17,7 +17,6 @@ import {
   Coins,
   Expand,
   Gauge,
-  Hand,
   HeartPulse,
   Layers,
   Info,
@@ -44,7 +43,6 @@ import {
   DEFAULT_CAMERA_VIEW_MODE,
   DEFAULT_SHOW_BODY_TRACKING,
   isCameraDockVisible,
-  resolveCameraViewMode,
   type CameraViewMode,
 } from './game/presentationSettings'
 import { loadHorizontalSensitivity, saveHorizontalSensitivity } from './game/settings'
@@ -79,7 +77,15 @@ function App({ models }: { models: TransitModels }) {
   useEffect(() => () => audio.dispose(), [audio])
   const [cameraExpanded, setCameraExpanded] = useState(true)
   const [showHowTo, setShowHowTo] = useState(false)
+  const helpDialog = useRef<HTMLDialogElement>(null)
+  const helpButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    const dialog = helpDialog.current
+    if (showHowTo && dialog && !dialog.open) dialog.showModal()
+    if (!showHowTo && dialog?.open) dialog.close()
+  }, [showHowTo])
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null)
+  const [offlineReady, setOfflineReady] = useState(false)
   const [highScore, setHighScore] = useState(() => Number(localStorage.getItem('motion-rush-high-score') || 0))
   const [horizontalSensitivity, setHorizontalSensitivity] = useState(loadHorizontalSensitivity)
   const [cameraViewMode, setCameraViewMode] = useState<CameraViewMode>(DEFAULT_CAMERA_VIEW_MODE)
@@ -151,7 +157,7 @@ function App({ models }: { models: TransitModels }) {
     onCrouchChange: setCameraCrouching,
     onJump: performCameraJump,
     onCommand: handleCameraCommand,
-    commandStatus: controlMode === 'camera' ? status : null,
+    commandStatus: controlMode === 'camera' && !showHowTo ? status : null,
     horizontalSensitivity,
   })
 
@@ -226,6 +232,12 @@ function App({ models }: { models: TransitModels }) {
   }, [])
 
   useEffect(() => {
+    if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+      void navigator.serviceWorker.ready.then(() => setOfflineReady(true))
+    }
+  }, [])
+
+  useEffect(() => {
     const onVisibility = () => {
       if (document.hidden) setStatus((current) => current === 'playing' ? 'paused' : current)
     }
@@ -236,8 +248,8 @@ function App({ models }: { models: TransitModels }) {
   const cameraIsOn = pose.status !== 'off'
   const cameraIsActive = pose.status === 'active'
   const cameraDockMounted = controlMode === 'camera' || cameraIsOn
-  const cameraDockVisible = isCameraDockVisible(status, controlMode, cameraIsOn, showBodyTracking)
-  const effectiveCameraViewMode = resolveCameraViewMode(controlMode, cameraViewMode)
+  const cameraDockVisible = isCameraDockVisible(status, controlMode, cameraIsOn, showBodyTracking) &&
+    (status !== 'menu' || pose.status !== 'off')
   const speedPercent = Math.min(100, Math.max(0, (snapshot.speed - ENTRY_SPEED) / (MAX_SPEED - ENTRY_SPEED) * 100))
   const cameraButton = useMemo(() => {
     if (pose.status === 'off' || pose.status === 'error') return { label: 'Enable body camera', action: pose.enableCamera, icon: Camera }
@@ -267,13 +279,36 @@ function App({ models }: { models: TransitModels }) {
     setInstallPrompt(null)
   }
 
+  const sensitivityControl = (
+    <label className="sensitivity-control" htmlFor="horizontal-sensitivity">
+      <span className="sensitivity-head">
+        <span>Horizontal Sensitivity</span>
+        <output htmlFor="horizontal-sensitivity">{horizontalSensitivity.toFixed(2)}x</output>
+      </span>
+      <input
+        id="horizontal-sensitivity"
+        type="range"
+        min={HORIZONTAL_SENSITIVITY.min}
+        max={HORIZONTAL_SENSITIVITY.max}
+        step={HORIZONTAL_SENSITIVITY.step}
+        value={horizontalSensitivity}
+        onInput={(event) => updateHorizontalSensitivity(Number(event.currentTarget.value))}
+        aria-valuetext={`${horizontalSensitivity.toFixed(2)} times`}
+
+      />
+      <span className="sensitivity-scale" aria-hidden="true">
+        <span>0.50x</span><span>1.00x</span><span>2.00x</span>
+      </span>
+    </label>
+  )
+
   return (
     <main className={`app-shell status-${status} ${cameraDockVisible && cameraExpanded ? 'camera-open' : ''}`}>
       <GameStage
         models={models}
         ref={stageRef}
         status={status}
-        cameraViewMode={effectiveCameraViewMode}
+        cameraViewMode={cameraViewMode}
         onSnapshot={setSnapshot}
         onCrash={onCrash}
         onCoin={onCoin}
@@ -286,7 +321,7 @@ function App({ models }: { models: TransitModels }) {
       <header className="topbar">
         <div className="mini-brand" aria-label="Motion Rush">
           <span className="brand-bolt"><Zap size={15} fill="currentColor" /></span>
-          <span>MOTION <b>RUSH</b></span>
+          <span>Motion <b>Rush</b></span>
         </div>
         <div className="topbar-actions">
           {(status === 'playing' || status === 'paused') && (
@@ -314,7 +349,7 @@ function App({ models }: { models: TransitModels }) {
             <strong>{formatNumber(snapshot.score)}</strong>
             <span className="multiplier">×{snapshot.multiplier}</span>
           </div>
-          <div className="hud-pill coin-pill"><Coins size={16} fill="currentColor" /><b>{snapshot.coins}</b></div>
+          <div className="hud-pill coin-pill" aria-label="Coins"><Coins size={15} aria-hidden="true" /><b>{snapshot.coins}</b></div>
           <div className="speed-meter" aria-label={`Speed ${Math.round(snapshot.speed)} kilometers per hour`}>
             <div className="speed-head"><Gauge size={14} /><span>{Math.round(snapshot.speed)} KM/H</span></div>
             <div className="speed-track"><i style={{ width: `${speedPercent}%` }} /></div>
@@ -354,7 +389,7 @@ function App({ models }: { models: TransitModels }) {
           <div className="camera-head">
             <div className="camera-title">
               <span className={`live-dot ${cameraIsActive ? 'is-live' : ''}`} />
-              <span>{cameraIsActive ? 'BODY LIVE' : 'BODY CAM'}</span>
+              <span>Body camera</span>
             </div>
             <div className="camera-head-actions">
               {cameraIsOn && <button onClick={pose.stopCamera} aria-label="Turn camera off"><CameraOff size={15} /></button>}
@@ -368,7 +403,7 @@ function App({ models }: { models: TransitModels }) {
                 <video ref={pose.videoRef} autoPlay muted playsInline />
                 <canvas ref={pose.canvasRef} />
                 {!cameraIsOn && <div className="camera-placeholder"><Camera size={26} /><span>Camera preview</span></div>}
-                {pose.status === 'requesting' && <div className="camera-loading"><span className="loader" /> Loading AI pose model</div>}
+                {pose.status === 'requesting' && <div className="camera-loading"><span className="loader" /> Loading pose tracking</div>}
                 {pose.status === 'calibrating' && (
                   <div className="calibration-ring" style={{ '--progress': `${pose.calibrationProgress * 360}deg` } as CSSProperties}>
                     <span>{Math.max(1, Math.ceil((1 - pose.calibrationProgress) * 2))}</span>
@@ -384,8 +419,8 @@ function App({ models }: { models: TransitModels }) {
               </div>
               <div className="camera-status-line">
                 <span>{pose.message}</span>
-                {cameraIsActive && (
-                  <b>{['LEFT', 'CENTER', 'RIGHT'][pose.signal.lane]} · {Math.round(pose.signal.confidence * 100)}%</b>
+                {cameraIsActive && status !== 'menu' && (
+                  <b>{TRACK_LANES[pose.signal.lane]}</b>
                 )}
               </div>
               {cameraIsActive && (
@@ -396,28 +431,7 @@ function App({ models }: { models: TransitModels }) {
                   <span className={pose.signal.crouching ? 'active' : ''}><ArrowDown size={11} /> CROUCH</span>
                 </div>
               )}
-              <label className="sensitivity-control" htmlFor="horizontal-sensitivity">
-                <span className="sensitivity-head">
-                  <span>Horizontal Sensitivity</span>
-                  <output htmlFor="horizontal-sensitivity">{horizontalSensitivity.toFixed(2)}x</output>
-                </span>
-                <input
-                  id="horizontal-sensitivity"
-                  type="range"
-                  min={HORIZONTAL_SENSITIVITY.min}
-                  max={HORIZONTAL_SENSITIVITY.max}
-                  step={HORIZONTAL_SENSITIVITY.step}
-                  value={horizontalSensitivity}
-                  onInput={(event) => updateHorizontalSensitivity(Number(event.currentTarget.value))}
-                  aria-valuetext={`${horizontalSensitivity.toFixed(2)} times`}
-                  style={{
-                    '--sensitivity-fill': `${((horizontalSensitivity - HORIZONTAL_SENSITIVITY.min) / (HORIZONTAL_SENSITIVITY.max - HORIZONTAL_SENSITIVITY.min)) * 100}%`,
-                  } as CSSProperties}
-                />
-                <span className="sensitivity-scale" aria-hidden="true">
-                  <span>0.50x</span><span>1.00x</span><span>2.00x</span>
-                </span>
-              </label>
+              {status !== 'menu' && sensitivityControl}
               {pose.error && <p className="camera-error">{pose.error}</p>}
               {(status === 'menu' || status === 'paused') && cameraButton.action && (
                 <button className="dock-action" onClick={() => cameraButton.action?.()}>
@@ -430,139 +444,148 @@ function App({ models }: { models: TransitModels }) {
 
       {status === 'menu' && (
         <section className="menu-panel">
-          <div className="eyebrow"><span /> BODY-CONTROLLED RUNNER <span /></div>
-          <h1>MOTION<br /><em>RUSH</em></h1>
-          <p className="tagline">MOVE YOUR BODY. <b>OWN THE TRACK.</b></p>
-
-          <div className="control-picker" role="radiogroup" aria-label="Choose controls">
-            <button
-              className={controlMode === 'touch' ? 'selected' : ''}
-              onClick={() => setControlMode('touch')}
-              role="radio"
-              aria-checked={controlMode === 'touch'}
-            >
-              <span className="control-icon"><Hand size={22} /></span>
-              <span><b>SWIPE</b><small>Touch + keyboard</small></span>
-              {controlMode === 'touch' && <Check className="picker-check" size={15} />}
-            </button>
-            <button
-              className={controlMode === 'camera' ? 'selected camera-choice' : 'camera-choice'}
-              onClick={() => { setControlMode('camera'); setCameraExpanded(true) }}
-              role="radio"
-              aria-checked={controlMode === 'camera'}
-            >
-              <span className="control-icon"><Camera size={22} /></span>
-              <span><b>BODY CAM</b><small>Move to control</small></span>
-              <i className="new-chip">AI</i>
-              {controlMode === 'camera' && <Check className="picker-check" size={15} />}
-            </button>
+          <div className="menu-title">
+            <h1>Motion <em>Rush</em></h1>
           </div>
 
-          {controlMode === 'camera' && cameraIsActive && (
-            <section className="run-settings glass" aria-label="Body run settings">
-              <fieldset>
-                <legend>Camera View</legend>
-                <div className="segmented-control" role="radiogroup" aria-label="Camera view">
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={cameraViewMode === 'third-person'}
-                    className={cameraViewMode === 'third-person' ? 'selected' : ''}
-                    onClick={() => setCameraViewMode('third-person')}
-                  >
-                    Third Person
-                  </button>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={cameraViewMode === 'runner-pov'}
-                    className={cameraViewMode === 'runner-pov' ? 'selected' : ''}
-                    onClick={() => setCameraViewMode('runner-pov')}
-                  >
-                    Runner POV
-                  </button>
-                </div>
-              </fieldset>
-              <div className="tracking-setting">
-                <span id="show-body-tracking-label">Show Body Tracking</span>
-                <button
-                  type="button"
-                  className="tracking-switch"
-                  role="switch"
-                  aria-labelledby="show-body-tracking-label"
-                  aria-checked={showBodyTracking}
-                  onClick={() => setShowBodyTracking((value) => !value)}
-                >
-                  <span className={!showBodyTracking ? 'selected' : ''}>Off</span>
-                  <span className={showBodyTracking ? 'selected' : ''}>On</span>
-                </button>
+          <div className="menu-actions">
+            <div className="control-picker" role="radiogroup" aria-label="Choose controls">
+              <button
+                className={controlMode === 'touch' ? 'selected' : ''}
+                onClick={() => {
+                  if (cameraIsOn) pose.stopCamera()
+                  setControlMode('touch')
+                }}
+                role="radio"
+                aria-checked={controlMode === 'touch'}
+              >
+                <span className="ui-symbol ui-symbol-swipe" aria-hidden="true" />
+                <span><b>Swipe</b><small>Touch or keys</small></span>
+                {controlMode === 'touch' && <Check className="picker-check" size={15} />}
+              </button>
+              <button
+                className={controlMode === 'camera' ? 'selected camera-choice' : 'camera-choice'}
+                onClick={() => { setControlMode('camera'); setCameraExpanded(true) }}
+                role="radio"
+                aria-checked={controlMode === 'camera'}
+              >
+                <span className="ui-symbol ui-symbol-camera" aria-hidden="true" />
+                <span><b>Body Cam</b><small>Motion controls</small></span>
+                {controlMode === 'camera' && <Check className="picker-check" size={15} />}
+              </button>
+            </div>
+
+            <div className="view-picker" role="radiogroup" aria-label="Game view">
+              <span aria-hidden="true">View</span>
+              <div className="segmented-control">
+                <label>
+                  <input
+                    type="radio"
+                    name="game-view"
+                    checked={cameraViewMode === 'third-person'}
+                    onChange={() => setCameraViewMode('third-person')}
+                  />
+                  <span>Third Person</span>
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    name="game-view"
+                    checked={cameraViewMode === 'runner-pov'}
+                    onChange={() => setCameraViewMode('runner-pov')}
+                  />
+                  <span>Runner POV</span>
+                </label>
               </div>
-            </section>
-          )}
+            </div>
 
-          <button
-            className="primary-button"
-            onClick={mainAction}
-            disabled={pose.status === 'requesting' || pose.status === 'calibrating'}
-          >
-            <span className="play-disc">
-              {controlMode === 'camera' && !cameraIsActive ? <Camera size={21} /> : <Play size={21} fill="currentColor" />}
-            </span>
-            <span>
-              <b>
-                {controlMode === 'touch' ? 'START RUN' :
-                  pose.status === 'off' || pose.status === 'error' ? 'ENABLE CAMERA' :
-                  pose.status === 'ready' ? 'CALIBRATE' :
-                  pose.status === 'calibrating' ? 'HOLD STILL…' : 'START BODY RUN'}
-              </b>
-              <small>
-                {controlMode === 'touch' ? 'Swipe any direction' :
-                  cameraIsActive ? 'Raise both arms to start' :
-                  pose.status === 'ready' ? 'Or hold a T-pose' : 'Video stays on this device'}
-              </small>
-            </span>
-            <ArrowRight className="button-arrow" size={22} />
-          </button>
+            <button
+              className="primary-button"
+              onClick={mainAction}
+              disabled={pose.status === 'requesting' || pose.status === 'calibrating'}
+            >
+              <span
+                className={`ui-symbol ${controlMode === 'camera' && !cameraIsActive ? 'ui-symbol-camera' : 'ui-symbol-play'}`}
+                aria-hidden="true"
+              />
+              <span>
+                <b>
+                  {controlMode === 'touch' ? 'Start run' :
+                    pose.status === 'off' || pose.status === 'error' ? 'Enable camera' :
+                    pose.status === 'requesting' ? 'Opening camera…' :
+                    pose.status === 'ready' ? 'Calibrate' :
+                    pose.status === 'calibrating' ? 'Calibrating…' : 'Start body run'}
+                </b>
+                {controlMode === 'camera' && (cameraIsActive || pose.status === 'ready') && (
+                  <small>{cameraIsActive ? 'Or raise both arms' : 'Or hold a T-pose'}</small>
+                )}
+              </span>
+              <ArrowRight className="button-arrow" size={22} />
+            </button>
 
-          <div className="menu-links">
-            <button onClick={() => setShowHowTo(true)}><Info size={15} /> HOW TO PLAY</button>
-            {installPrompt ? (
-              <button onClick={installApp}><Smartphone size={15} /> INSTALL APP</button>
-            ) : (
-              <span><Smartphone size={14} /> iPHONE: SHARE → ADD TO HOME</span>
+            {controlMode === 'camera' && (
+              <details className="run-settings" aria-label="Body run settings">
+                <summary><Settings2 size={16} /> Camera settings <ChevronDown size={16} /></summary>
+                <div className="run-settings-content">
+                  <div className="tracking-setting">
+                    <span id="show-body-tracking-label">Show Body Tracking</span>
+                    <button
+                      type="button"
+                      className="tracking-switch"
+                      role="switch"
+                      aria-labelledby="show-body-tracking-label"
+                      aria-checked={showBodyTracking}
+                      onClick={() => setShowBodyTracking((value) => !value)}
+                    >
+                      <span className={!showBodyTracking ? 'selected' : ''}>Off</span>
+                      <span className={showBodyTracking ? 'selected' : ''}>On</span>
+                    </button>
+                  </div>
+                  {sensitivityControl}
+                </div>
+              </details>
+            )}
+
+            <div className="menu-links">
+              <button ref={helpButton} type="button" onClick={() => setShowHowTo(true)}><Info size={16} /> How to play</button>
+              {installPrompt && <button type="button" onClick={installApp}><Smartphone size={16} /> Install app</button>}
+              {import.meta.env.PROD && 'serviceWorker' in navigator && (
+                <span className="offline-status" role="status">{offlineReady ? 'Offline ready' : 'Preparing offline play…'}</span>
+              )}
+            </div>
+            {controlMode === 'camera' && (
+              <p className="privacy-note"><ShieldCheck size={14} /> Camera video stays on this device.</p>
             )}
           </div>
-          <div className="privacy-note"><ShieldCheck size={14} /> Pose detection runs in your browser. No video is uploaded.</div>
         </section>
       )}
 
       {status === 'countdown' && (
         <div className="countdown" aria-live="assertive">
           <span>{countdown === 0 ? 'GO!' : countdown}</span>
-          <small>{controlMode === 'camera' && cameraIsActive ? 'MOVE WITH INTENT' : 'SWIPE TO MOVE'}</small>
+          <small>{controlMode === 'camera' && cameraIsActive ? 'Body Cam' : 'Swipe to move'}</small>
         </div>
       )}
 
       {status === 'paused' && (
         <section className="modal-card pause-card glass">
           <span className="modal-icon"><Pause size={25} fill="currentColor" /></span>
-          <p className="modal-kicker">TAKE A BREATH</p>
           <h2>Run paused</h2>
           <div className="pause-stats"><span><b>{snapshot.distance}</b> M</span><span><b>{snapshot.coins}</b> COINS</span></div>
           <button className="primary-button compact" onClick={() => setStatus('playing')}>
-            <span className="play-disc"><Play size={19} fill="currentColor" /></span><b>RESUME</b>
+            <span className="play-disc"><Play size={19} fill="currentColor" /></span><b>Resume</b>
           </button>
           {controlMode === 'camera' && cameraIsActive && (
             <p className="gesture-hint">Hold your right arm out to resume.</p>
           )}
-          <button className="text-button" onClick={() => setStatus('menu')}>END RUN</button>
+          <button className="text-button" onClick={() => setStatus('menu')}>End run</button>
         </section>
       )}
 
       {status === 'gameover' && (
         <section className="modal-card result-card">
-          <div className="result-ribbon"><Trophy size={15} fill="currentColor" /> RUN COMPLETE</div>
-          <h2>{finalSnapshot.score >= highScore && finalSnapshot.score > 0 ? 'NEW BEST!' : 'NICE RUN!'}</h2>
+          <span className="modal-icon"><Trophy size={22} /></span>
+          <h2>{finalSnapshot.score >= highScore && finalSnapshot.score > 0 ? 'New personal best' : 'Run complete'}</h2>
           <div className="final-score"><span>SCORE</span><strong>{formatNumber(finalSnapshot.score)}</strong></div>
           <div className="result-grid">
             <div><Coins size={20} /><span>COINS<b>{finalSnapshot.coins}</b></span></div>
@@ -570,12 +593,12 @@ function App({ models }: { models: TransitModels }) {
             <div><Zap size={20} /><span>BEST<b>{formatNumber(highScore)}</b></span></div>
           </div>
           <button className="primary-button compact" onClick={beginRun}>
-            <span className="play-disc"><RotateCcw size={19} /></span><b>RUN AGAIN</b><ArrowRight className="button-arrow" size={20} />
+            <span className="play-disc"><RotateCcw size={19} /></span><b>Run again</b><ArrowRight className="button-arrow" size={20} />
           </button>
           {controlMode === 'camera' && cameraIsActive && (
             <p className="gesture-hint">Hold both arms straight up, hands apart, to run again.</p>
           )}
-          <button className="text-button" onClick={() => setStatus('menu')}>BACK TO HOME</button>
+          <button className="text-button" onClick={() => setStatus('menu')}>Back to home</button>
         </section>
       )}
 
@@ -587,7 +610,7 @@ function App({ models }: { models: TransitModels }) {
           aria-label={boardCooldown ? `Skateboard available in ${boardCooldown}` : 'Activate skateboard'}
           title={controlMode === 'camera' ? 'Clap above your head to activate' : 'Press B to activate'}
         >
-          <Layers size={15} aria-hidden="true" />
+          <span className="ui-symbol ui-symbol-board" aria-hidden="true" />
           <span>BOARD</span>
           <b>{boardCooldown ?? 'READY'}</b>
           {snapshot.boardRemaining > 0 && (
@@ -598,9 +621,9 @@ function App({ models }: { models: TransitModels }) {
 
       {status === 'playing' && (
         <div className={`touch-controls ${controlMode === 'camera' && cameraIsActive ? 'backup-controls' : ''}`} aria-label="Runner controls">
-          <button onPointerDown={() => performAction('left')} aria-label="Move left"><ArrowLeft /></button>
+          <button onPointerDown={() => performAction('left')} onClick={(event) => { if (!event.detail) performAction('left') }} aria-label="Move left"><ArrowLeft /></button>
           <div>
-            <button onPointerDown={() => performAction('jump')} aria-label="Jump"><ArrowUp /></button>
+            <button onPointerDown={() => performAction('jump')} onClick={(event) => { if (!event.detail) performAction('jump') }} aria-label="Jump"><ArrowUp /></button>
             <button
               onPointerDown={(event) => {
                 event.currentTarget.setPointerCapture(event.pointerId)
@@ -608,35 +631,43 @@ function App({ models }: { models: TransitModels }) {
               }}
               onPointerUp={() => stageRef.current?.setManualCrouching(false)}
               onPointerCancel={() => stageRef.current?.setManualCrouching(false)}
+              onClick={(event) => { if (!event.detail) performAction('slide') }}
               aria-label="Hold to crouch"
             ><ArrowDown /></button>
           </div>
-          <button onPointerDown={() => performAction('right')} aria-label="Move right"><ArrowRight /></button>
+          <button onPointerDown={() => performAction('right')} onClick={(event) => { if (!event.detail) performAction('right') }} aria-label="Move right"><ArrowRight /></button>
         </div>
       )}
 
-      {showHowTo && (
-        <div className="dialog-backdrop" onClick={() => setShowHowTo(false)}>
-          <section className="how-card" role="dialog" aria-modal="true" aria-labelledby="how-title" onClick={(event) => event.stopPropagation()}>
-            <button className="dialog-close" onClick={() => setShowHowTo(false)} aria-label="Close instructions"><X /></button>
-            <p className="modal-kicker">QUICK START</p>
-            <h2 id="how-title">Your body is the controller.</h2>
-            <div className="move-grid">
-              <div><ArrowLeft /><b>MOVE LEFT</b><span>Your position selects the left lane</span></div>
-              <div><ArrowRight /><b>MOVE RIGHT</b><span>Your position selects the right lane</span></div>
-              <div><ArrowUp /><b>POP UP</b><span>Jump over barriers</span></div>
-              <div><ArrowDown /><b>DUCK</b><span>Slide under signs</span></div>
-            </div>
-            <div className="setup-tips">
-              <h3><Settings2 size={17} /> BEST CAMERA SETUP</h3>
-              <p>Keep your hips and hands in frame. Hold a T-pose with both arms level to calibrate. Raise both arms straight up, hands apart, to start.</p>
-              <p>Clap overhead to ride. Hold your left arm out to pause, or your right arm out to resume. After a run, hold both arms straight up with hands apart to restart.</p>
-            </div>
-            <p className="fallback-tip"><Hand size={16} /> Swipes, arrow keys, and the on-screen buttons always work as backup controls.</p>
-            <button className="primary-button compact" onClick={() => setShowHowTo(false)}><Check size={18} /><b>GOT IT</b></button>
-          </section>
+      <dialog
+        ref={helpDialog}
+        className="how-card"
+        aria-labelledby="how-title"
+        onClose={() => {
+          setShowHowTo(false)
+          helpButton.current?.focus({ preventScroll: true })
+        }}
+        onClick={(event) => {
+          const bounds = event.currentTarget.getBoundingClientRect()
+          if (event.clientX < bounds.left || event.clientX > bounds.right ||
+              event.clientY < bounds.top || event.clientY > bounds.bottom) setShowHowTo(false)
+        }}
+      >
+        <button className="dialog-close" onClick={() => setShowHowTo(false)} aria-label="Close instructions"><X size={20} /></button>
+        <h2 id="how-title">How to play</h2>
+        <div className="move-grid">
+          <div><ArrowLeft /><span><b>Switch lanes</b>Swipe sideways or step left and right.</span></div>
+          <div><ArrowUp /><span><b>Jump</b>Swipe up or pop upward.</span></div>
+          <div><ArrowDown /><span><b>Duck</b>Swipe down or crouch.</span></div>
+          <div><Layers /><span><b>Skateboard</b>Tap Board, press B, or clap overhead.</span></div>
         </div>
-      )}
+        <div className="setup-tips">
+          <h3><Camera size={16} /> Body Cam gestures</h3>
+          <p>Hold a T-pose to calibrate. Raise both arms, hands apart, to start or restart.</p>
+          <p>Hold your left arm out to pause, or your right arm out to resume.</p>
+        </div>
+        <button className="primary-button compact" onClick={() => setShowHowTo(false)}><Check size={18} /><b>Got it</b></button>
+      </dialog>
 
       <div className="rotate-hint"><Smartphone size={28} /><b>Turn your phone upright</b><span>Motion Rush plays best in portrait.</span></div>
     </main>
