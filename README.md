@@ -2,7 +2,7 @@
 
 Potato3090’s mobile endless runner. Play with Swipe, keyboard, or Body Cam in Third Person or Runner POV.
 
-**Play the current release:** [Motion Rush: North Quay](https://motion-rush-v6-1-live-3090.netlify.app/)
+**Play the current release:** [Motion Rush: North Quay](https://motion-rush-north-quay-3090.netlify.app/)
 
 ## Install and play offline
 
@@ -10,6 +10,7 @@ Potato3090’s mobile endless runner. Play with Swipe, keyboard, or Body Cam in 
 - **Android:** Open the link in Chrome, then choose **⋮ → Install app** or **Install and create shortcut → Install**.
 - Open the installed app once while connected. Wait for **Offline ready** in the main menu before going offline. Both Swipe and Body Cam work from local files, and Body Cam needs camera permission.
 - Share the same production link with friends. They can play directly in the browser without signing in.
+- If you installed the game from the previous v6.1 address, install again from the current production link. High scores are saved per site on the device.
 
 ## V6.1 baseline
 

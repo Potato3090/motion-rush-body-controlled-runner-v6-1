@@ -260,6 +260,7 @@ button, summary { touch-action: manipulation; }
 }
 .menu-links button:hover, .text-button:hover { color: var(--text); }
 .offline-status { color: var(--muted); font-size: 11px; }
+.release-version { margin-left: auto; color: var(--muted); font-size: 11px; }
 .privacy-note { display: flex; align-items: center; gap: 6px; margin: 3px 0 0; color: var(--muted); font-size: 11px; }
 .privacy-note svg { flex: 0 0 auto; }
 .run-settings { margin-top: 10px; background: #173748ee; border: 1px solid var(--line); border-radius: 10px; }

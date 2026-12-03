@@ -1,4 +1,5 @@
 import { BOARD_DURATION, formatBoardCooldown } from './game/boardModel'
+import { version } from '../package.json'
 import type { CameraCommand } from './game/gestureModel'
 import { ENTRY_SPEED, MAX_SPEED } from './game/runnerPace'
 import type { TransitModels } from './game/transitModels'
@@ -552,6 +553,7 @@ function App({ models }: { models: TransitModels }) {
               {import.meta.env.PROD && 'serviceWorker' in navigator && (
                 <span className="offline-status" role="status">{offlineReady ? 'Offline ready' : 'Preparing offline play…'}</span>
               )}
+              <span className="release-version">v{version}</span>
             </div>
             {controlMode === 'camera' && (
               <p className="privacy-note"><ShieldCheck size={14} /> Camera video stays on this device.</p>
